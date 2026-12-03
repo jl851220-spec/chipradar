@@ -206,6 +206,9 @@ function parseDigiKeyProducts(products) {
   for (const p of products) {
     const mfr = (p.Manufacturer || {}).Name || "";
     const desc = (p.Description || {}).ProductDescription || "";
+    const catNames = [];
+    for (let c = p.Category; c; c = (c.ChildCategories || [])[0]) { if (c.Name) catNames.push(c.Name); if (catNames.length > 4) break; }
+    const cat = catNames.join(" / ");
     const lw = p.ManufacturerLeadWeeks;
     const lead = lw && !["0", ""].includes(String(lw)) ? `${lw}주` : "";
     const warn = [];
@@ -221,7 +224,7 @@ function parseDigiKeyProducts(products) {
       let stock = v.QuantityAvailableforPackageType;
       if (stock === undefined || stock === null) stock = p.QuantityAvailable || 0;
       offers.push({
-        site: "Digi-Key", auth: "공인", mpn: p.ManufacturerProductNumber || "", mfr, desc,
+        site: "Digi-Key", auth: "공인", mpn: p.ManufacturerProductNumber || "", mfr, desc, cat,
         pkg: (v.PackageType || {}).Name || "", stock: parseInt(stock, 10) || 0,
         moq: parseInt(v.MinimumOrderQuantity, 10) || 1, breaks: breaks.sort((a, b) => a[0] - b[0]),
         lead, url: p.ProductUrl || "", datasheet: fixUrl(p.DatasheetUrl),
@@ -422,7 +425,7 @@ function result(part, qty, offers, krw, cny) {
         unit_krw: u ? Math.round(u * krw) : null, total_krw: u ? Math.round(u * krw * o.order_qty) : null,
         unit_usd: u ? Math.round(u * 10000) / 10000 : null, unit_cny: u ? Math.round(u * cny * 100) / 100 : null,
         lead: o.lead || "", spec: o.spec || {}, status: o.status || "", url: o.url || "",
-        datasheet: o.datasheet || "", desc: o.desc || "",
+        datasheet: o.datasheet || "", desc: o.desc || "", cat: o.cat || "",
         breaks: o.breaks.map(([q, p]) => [q, Math.round(p * krw), Math.round(p * 10000) / 10000]),
       };
     }),
@@ -464,7 +467,7 @@ function family(desc, spec) {
   if (/sic|silicon carbide/.test(d) && /schottky|diode|sbd/.test(d)) return "sic_diode";
   if (/gan/.test(d) && /fet|hemt|transistor/.test(d)) return "gan";
   if (/igbt/.test(d)) return "igbt";
-  if (/gate dr|gate dvr|gate driver|gate drvr/.test(d)) return "gate_driver";
+  if (/gate dr|gate dvr|gate driver|gate drvr|gate drivers/.test(d)) return "gate_driver";
   if (/mosfet|fet/.test(d)) return "mosfet";
   return "other";
 }
@@ -532,7 +535,7 @@ async function findAlternatives(env, ctx, body) {
   const { krw, cny } = await getRates();
   const qty = Math.max(1, parseInt(body.qty, 10) || 1);
   const orig = mergeSpec(body.spec || {}, specFromText(body.desc));
-  const fam = family(body.desc, orig);
+  const fam = family(`${body.desc || ""} ${body.cat || ""}`, orig);
   const q = queries(fam, orig, body.desc);
   const cache = caches.default;
   const key = new Request("https://chipradar.cache/alt/" + encodeURIComponent(`${fam}|${q.dk}|${q.mouser}`));
@@ -559,7 +562,7 @@ async function findAlternatives(env, ctx, body) {
   for (const o of pool) {
     const m = normMpn(o.mpn);
     if (!m || m === origMpn || m === partMpn) continue;
-    if (family(o.desc, o.spec) !== fam && fam !== "other") continue;
+    if (family(`${o.desc} ${o.cat || ""}`, o.spec) !== fam && fam !== "other") continue;
     const sc = score(orig, o.spec || {}, fam);
     if (!sc || sc.score < 50) continue;
     o.order_qty = Math.max(qty, o.moq || 1);
@@ -587,7 +590,7 @@ async function findAlternatives(env, ctx, body) {
     .sort((a, b) => (a.grade_level - b.grade_level) || ((b.stock >= qty) - (a.stock >= qty)) || (a.unit_krw - b.unit_krw))
     .slice(0, 12);
   return { family: fam, family_ko: FAMILY_KO[fam], query: q, orig, candidates: list, errors,
-           note: (env.TME_TOKEN ? "Mouser·Digi-Key·TME 에서 찾았어요." : "지금은 Mouser·Digi-Key 에서만 찾아요. TME 키를 넣으면 중국 제품(BASiC 등)이 더 나와요.") + " LCSC 는 키가 오면 붙여요." };
+           note: (env.TME_TOKEN && env.TME_SECRET ? "Mouser·Digi-Key·TME 에서 찾았어요." : "지금은 Mouser·Digi-Key 에서만 찾아요. TME 키를 넣으면 중국 제품(BASiC 등)이 더 나와요.") + " LCSC 는 키가 오면 붙여요." };
 }
 
 // ---------------------------------------------------------------- 요청 처리
@@ -601,7 +604,11 @@ export default {
     try {
       if (url.pathname === "/api/info" && request.method === "GET") {
         const r = await getRates();
-        return json({ sources: sources(env).map(s => s[0]), krw: r.krw, cny: r.cny, max_items: 50, batch: BATCH, public_url: "", login: false, cloud: true });
+        const missing = [];
+        for (const [a, b] of [["MOUSER_KEY", null], ["DIGIKEY_CLIENT_ID", "DIGIKEY_CLIENT_SECRET"], ["TME_TOKEN", "TME_SECRET"]]) {
+          if (b && !!env[a] !== !!env[b]) missing.push(env[a] ? b : a);  // 둘 중 하나만 있으면 빠진 이름 알려 줌
+        }
+        return json({ sources: sources(env).map(s => s[0]), missing, krw: r.krw, cny: r.cny, max_items: 50, batch: BATCH, public_url: "", login: false, cloud: true });
       }
       if (url.pathname === "/api/search" && request.method === "POST") {
         if (!sources(env).length) return json({ error: "API 키가 없어요. Cloudflare 설정(Variables and Secrets)에 키를 넣어 주세요." }, 500);

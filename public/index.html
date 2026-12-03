@@ -221,6 +221,7 @@ async function info() {
     $("logout").style.display = r.login ? "" : "none";
     $("maxn").textContent = r.max_items;
     $("meta").innerHTML = r.sources.map(s => `<span class="chip">● ${esc(s)}</span>`).join("") +
+      (r.missing || []).map(m => `<span class="chip" style="background:#c00000">키 없음: ${esc(m)}</span>`).join("") +
       `<span class="chip">1$ = ₩${Math.round(r.krw).toLocaleString()} / ¥${r.cny.toFixed(2)}</span>`;
   } catch (e) {
     $("meta").innerHTML = `<span class="chip">서버 연결 안 됨 — 잠시 뒤 새로고침 해 보세요</span>`;
@@ -388,7 +389,7 @@ async function loadAlt(i, fresh) {
   ALT[i] = "loading"; render();
   try {
     const res = await api("/api/alternatives", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ part: r.part, qty: r.qty, mpn: ref ? ref.mpn : r.part, desc: ref ? ref.desc : r.part, spec: ref ? ref.spec : {}, fresh: !!fresh }) });
+      body: JSON.stringify({ part: r.part, qty: r.qty, mpn: ref ? ref.mpn : r.part, desc: ref ? ref.desc : r.part, cat: ref ? (ref.cat || "") : "", spec: ref ? ref.spec : {}, fresh: !!fresh }) });
     const j = await res.json();
     if (!res.ok) throw new Error(j.error || res.status);
     ALT[i] = j;
