@@ -258,13 +258,17 @@ const sf = (t) => String(t || "").replace(/^[①②③]\s*/, "");  // 안전도 
 const FLAG_SVG = {
   US: '<svg viewBox="0 0 19 10"><rect width="19" height="10" fill="#fff"/><g fill="#b22234"><rect width="19" height="0.77"/><rect y="1.54" width="19" height="0.77"/><rect y="3.08" width="19" height="0.77"/><rect y="4.62" width="19" height="0.77"/><rect y="6.15" width="19" height="0.77"/><rect y="7.69" width="19" height="0.77"/><rect y="9.23" width="19" height="0.77"/></g><rect width="7.6" height="5.38" fill="#3c3b6e"/></svg>',
   PL: '<svg viewBox="0 0 16 10"><rect width="16" height="5" fill="#fff"/><rect y="5" width="16" height="5" fill="#dc143c"/></svg>',
+  SG: '<svg viewBox="0 0 15 10"><rect width="15" height="5" fill="#ef3340"/><rect y="5" width="15" height="5" fill="#fff"/><circle cx="3.3" cy="2.5" r="1.7" fill="#fff"/><circle cx="3.9" cy="2.5" r="1.6" fill="#ef3340"/></svg>',
+  GB: '<svg viewBox="0 0 20 10"><rect width="20" height="10" fill="#012169"/><path d="M0,0 20,10M20,0 0,10" stroke="#fff" stroke-width="2"/><path d="M0,0 20,10M20,0 0,10" stroke="#c8102e" stroke-width="0.8"/><path d="M10,0V10M0,5H20" stroke="#fff" stroke-width="3"/><path d="M10,0V10M0,5H20" stroke="#c8102e" stroke-width="1.8"/></svg>',
   CN: '<svg viewBox="0 0 15 10"><rect width="15" height="10" fill="#de2910"/><polygon fill="#ffde00" points="2.5,1 2.97,2.35 4.4,2.38 3.26,3.25 3.67,4.62 2.5,3.8 1.33,4.62 1.74,3.25 0.6,2.38 2.03,2.35"/></svg>',
 };
-const SITE_COUNTRY = { "Mouser": ["US", "미국"], "Digi-Key": ["US", "미국"], "TME": ["PL", "폴란드"], "LCSC": ["CN", "중국"] };
-const siteC = (site) => SITE_COUNTRY[site] || null;
-const flag = (site) => { const c = siteC(site); return c ? `<span class="flag" title="${c[1]}에서 출고">${FLAG_SVG[c[0]]}</span>` : ""; };
-const siteH = (site) => `<span class="site">${flag(site)}${esc(site)}</span>`;
-const siteX = (site) => { const c = siteC(site); return c ? `${site} (${c[1]})` : site; };  // 엑셀용 글자
+const SITE_COUNTRY = { "Mouser": ["US", "미국"], "Digi-Key": ["US", "미국"], "TME": ["PL", "폴란드"], "LCSC": ["CN", "중국"], "element14": ["SG", "싱가포르"] };
+const CC_KO = { US: "미국", PL: "폴란드", CN: "중국", SG: "싱가포르", GB: "영국" };
+// 서버가 창고 나라(ship)를 알려 주면 그걸, 아니면 사이트 기본 출고 나라
+const siteC = (site, ship) => (ship && FLAG_SVG[ship]) ? [ship, CC_KO[ship]] : (SITE_COUNTRY[site] || null);
+const flag = (site, ship) => { const c = siteC(site, ship); return c ? `<span class="flag" title="${c[1]}에서 출고">${FLAG_SVG[c[0]]}</span>` : ""; };
+const siteH = (site, ship) => `<span class="site">${flag(site, ship)}${esc(site)}</span>`;
+const siteX = (site, ship) => { const c = siteC(site, ship); return c ? `${site} (${c[1]})` : site; };  // 엑셀용 글자
 const nk = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");  // 결과 번호 -> 대체품 결과 ("loading" / {error} / 응답)
 let DATA = null;        // 마지막 검색 결과
 let ITEMS = [];         // 마지막 검색 목록
@@ -378,12 +382,12 @@ function render() {
     html += `<tr class="sum">
       <td class="part">${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge" title="나만의 대체품">★${MY[nk(r.part)].length}</span>` : ""}</td>
       <td class="n">${num(r.qty)}</td>
-      <td>${r.error ? `<span class="err">오류: ${esc(r.error)}</span>` : b ? `${siteH(b.site)} <span class="muted">${esc(b.mpn)}</span>` : (r.offers.length ? `<span class="err">${num(r.qty)}개 재고 있는 곳 없음</span>` : `<span class="err">찾지 못함</span>`)}</td>
+      <td>${r.error ? `<span class="err">오류: ${esc(r.error)}</span>` : b ? `${siteH(b.site, b.ship)} <span class="muted">${esc(b.mpn)}</span>` : (r.offers.length ? `<span class="err">${num(r.qty)}개 재고 있는 곳 없음</span>` : `<span class="err">찾지 못함</span>`)}</td>
       <td class="c">${b ? `<span class="badge lv${b.level}">${esc(sf(b.safety))}</span>` : ""}</td>
       <td class="n">${b ? `<span class="krw">${won(b.unit_krw)}</span><br><span class="fx">$${b.unit_usd} · ¥${b.unit_cny}</span>` : "-"}</td>
       <td class="n krw">${b ? won(b.total_krw) : "-"}</td>
       <td class="n">${b ? num(b.stock) : "-"}</td>
-      <td>${s ? (s === b ? `<span class="muted">← 최저가와 같음</span>` : `${siteH(s.site)} ${won(s.unit_krw)}`) : "-"}</td>
+      <td>${s ? (s === b ? `<span class="muted">← 최저가와 같음</span>` : `${siteH(s.site, s.ship)} ${won(s.unit_krw)}`) : "-"}</td>
       <td class="n">${s ? won(s.total_krw) : "-"}</td>
       <td class="warn">${warns.map(esc).join("<br>")}</td>
       <td class="c">${b ? link(b.url, "보기") : ""}${b && b.datasheet ? " · " + link(b.datasheet, "PDF") : ""}</td>
@@ -410,15 +414,15 @@ function cards() {
     if (r.error) h += `<div class="err">오류: ${esc(r.error)}</div>`;
     else if (!b) h += `<div class="err" style="margin-top:6px">${r.offers.length ? num(r.qty) + "개 재고 있는 곳 없음" : "찾지 못함"}</div>`;
     else h += `<div class="big">${won(b.unit_krw)} <span class="small">/개</span></div>
-      <div class="line"><span class="badge lv${b.level}">${esc(sf(b.safety))}</span><span>${siteH(b.site)}</span><span>재고 ${num(b.stock)}</span><span>합계 <b>${won(b.total_krw)}</b></span></div>
-      ${s && s !== b ? `<div class="line">공인 최저가: ${siteH(s.site)} ${won(s.unit_krw)} · 합계 ${won(s.total_krw)}</div>` : ""}
+      <div class="line"><span class="badge lv${b.level}">${esc(sf(b.safety))}</span><span>${siteH(b.site, b.ship)}</span><span>재고 ${num(b.stock)}</span><span>합계 <b>${won(b.total_krw)}</b></span></div>
+      ${s && s !== b ? `<div class="line">공인 최저가: ${siteH(s.site, s.ship)} ${won(s.unit_krw)} · 합계 ${won(s.total_krw)}</div>` : ""}
       <div class="line links">${link(b.url, b.site + "에서 보기")}${link(b.datasheet, "PDF")}</div>`;
     h += warns;
     if (r.offers.length) h += `<button class="toggle" style="margin-top:10px;width:100%" data-i="${i}">${open ? "접기 ▲" : `사이트별 ${r.offers.length}건 보기 ▼`}</button>`;
     if (open) h += r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o)).map(({ o, j }) => {
       const spec = SPEC_KEYS.map(k => o.spec[k]).filter(Boolean).join(" · ");
       return `<div class="off ${j === r.best ? "best" : ""}">
-        <div class="r1"><span><span class="badge lv${o.level}">${esc(sf(o.safety))}</span> <b>${siteH(o.site)}</b></span><b>${won(o.unit_krw)}</b></div>
+        <div class="r1"><span><span class="badge lv${o.level}">${esc(sf(o.safety))}</span> <b>${siteH(o.site, o.ship)}</b></span><b>${won(o.unit_krw)}</b></div>
         <div class="line"><span>${esc(o.mpn)}</span><span>재고 ${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</span><span>MOQ ${num(o.moq)}</span>${o.lead ? `<span>납기 ${esc(o.lead)}</span>` : ""}<span>합계 ${won(o.total_krw)}</span></div>
         ${spec ? `<div class="line spec">${esc(spec)}</div>` : ""}
         ${o.status ? `<div class="warn">${esc(o.status)}</div>` : ""}
@@ -444,7 +448,7 @@ function detail(r, i) {
     const tip = o.breaks.map(([q, p]) => `${q.toLocaleString()}개 이상: ₩${p.toLocaleString()}`).join("\n");
     return `<tr class="${j === r.best ? "best" : ""}">
       <td class="c"><span class="badge lv${o.level}">${esc(sf(o.safety))}</span></td>
-      <td>${siteH(o.site)}</td><td>${esc(o.mfr)}</td><td title="${esc(o.desc)}">${esc(o.mpn)}</td>
+      <td>${siteH(o.site, o.ship)}</td><td>${esc(o.mfr)}</td><td title="${esc(o.desc)}">${esc(o.mpn)}</td>
       <td class="c">${link(o.url, "열기")}</td><td class="c">${link(o.datasheet, "PDF")}</td>
       <td class="c">${esc(o.pkg || "-")}</td>
       <td class="n">${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</td>
@@ -555,7 +559,7 @@ function altBlock(r, i, mobile) {
   if (mobile) return `<div class="alt">${head}` + a.candidates.map(c => `<div class="off">
       <div class="r1"><span><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span> ${c.china ? '<span class="cn">중국</span>' : ""}</span><b>${won(c.unit_krw)}</b></div>
       <div class="line"><b>${esc(c.mfr)}</b><span>${esc(c.mpn)}</span>${saveTxt(c)}</div>
-      <div class="line"><span>${siteH(c.site)}</span><span>재고 ${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</span><span>합계 ${won(c.total_krw)}</span></div>
+      <div class="line"><span>${siteH(c.site, c.ship)}</span><span>재고 ${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</span><span>합계 ${won(c.total_krw)}</span></div>
       <div class="line spec">${esc(SPEC_KEYS.map(k => c.spec[k]).filter(Boolean).join(" · "))}</div>
       ${c.diffs.length ? `<div class="line">${c.diffs.map(esc).join(" · ")}</div>` : ""}
       ${c.status ? `<div class="warn">${esc(c.status)}</div>` : ""}
@@ -565,7 +569,7 @@ function altBlock(r, i, mobile) {
   </tr></thead><tbody>` + a.candidates.map((c, k) => `<tr>
       <td class="c"><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span></td>
       <td>${esc(c.mfr)} ${c.china ? '<span class="cn">중국</span>' : ""}</td>
-      <td title="${esc(c.desc)}">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.mpn)}</b></a>` : esc(c.mpn)}</td><td>${siteH(c.site)}</td>
+      <td title="${esc(c.desc)}">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.mpn)}</b></a>` : esc(c.mpn)}</td><td>${siteH(c.site, c.ship)}</td>
       <td class="c">${link(c.url, "열기")}</td><td class="c">${link(c.datasheet, "PDF")}</td>
       <td class="n">${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</td>
       <td class="n krw">${won(c.unit_krw)}</td><td class="c">${saveTxt(c)}</td><td class="n">${won(c.total_krw)}</td>
@@ -723,10 +727,10 @@ const XL = (() => {
       const warn = Object.entries(r.warnings || {}).map(([m, v]) => `${m}: ${v.join(", ")}`).join("; ");
       const ds = (b || s || r.offers[0] || {}).datasheet;
       rows1.push([[r.part, S.BCELL], [r.qty, S.INT],
-        [b ? `${siteX(b.site)} ${b.mpn}` : (r.error ? "오류: " + r.error : "재고 있는 곳 없음"), S.CELL],
+        [b ? `${siteX(b.site, b.ship)} ${b.mpn}` : (r.error ? "오류: " + r.error : "재고 있는 곳 없음"), S.CELL],
         b ? [b.safety, LV[b.level]] : ["재고 없음", S.R],
         [b ? b.unit_krw : "-", S.INT], [b ? b.total_krw : "-", S.INT], [b ? b.stock : "-", S.INT],
-        [s ? `${siteX(s.site)} ${s.mpn}` : "-", S.CELL], [s ? s.unit_krw : "-", S.INT], [s ? s.total_krw : "-", S.INT],
+        [s ? `${siteX(s.site, s.ship)} ${s.mpn}` : "-", S.CELL], [s ? s.unit_krw : "-", S.INT], [s ? s.total_krw : "-", S.INT],
         [s ? s.stock : "-", S.INT], [warn, S.WARN], [b ? link(b.url, "바로 보기") : "", S.LINK], [link(ds, "PDF 보기"), S.LINK]]);
     }
     rows1.push([["합계", S.BCELL], ["", S.CELL], ["", S.CELL], ["", S.CELL], ["", S.CELL], [tb, S.BINT], ["", S.CELL], ["", S.CELL], ["", S.CELL], [ts, S.BINT]]);
@@ -740,7 +744,7 @@ const XL = (() => {
       const best = j === r.best;
       const [t, i, u, c] = best ? [S.BCELL, S.BINT, S.BUSD, S.BCNY] : [S.CELL, S.INT, S.USD, S.CNY];
       const sp = o.spec || {};
-      rows2.push([[r.part, t], [r.qty, i], [o.safety, LV[o.level]], [siteX(o.site), t], [o.mfr, t], [o.mpn, t],
+      rows2.push([[r.part, t], [r.qty, i], [o.safety, LV[o.level]], [siteX(o.site, o.ship), t], [o.mfr, t], [o.mpn, t],
         [link(o.url, o.site + "에서 보기"), S.LINK], [link(o.datasheet, "PDF 보기"), S.LINK], [o.pkg || "-", t],
         [o.stock || "없음", i], [o.moq, i], [o.order_qty, i], [o.unit_krw ?? "-", i], [o.total_krw ?? "-", i],
         [o.unit_usd ?? "-", u], [o.unit_cny ?? "-", c], [o.lead || "-", t],
@@ -754,7 +758,7 @@ const XL = (() => {
       ["검색 부품", "사이트", "부품번호", "포장", "수량 이상", "단가 (₩)", "단가 ($)", "단가 (¥)"].map(h => [h, S.HEAD])];
     for (const r of results) for (const o of r.offers) for (const [q, w, usd] of o.breaks || []) {
       const d = usd ?? w / krw;
-      rows3.push([[r.part, S.CELL], [siteX(o.site), S.CELL], [o.mpn, S.CELL], [o.pkg || "-", S.CELL], [q, S.INT], [w, S.INT],
+      rows3.push([[r.part, S.CELL], [siteX(o.site, o.ship), S.CELL], [o.mpn, S.CELL], [o.pkg || "-", S.CELL], [q, S.INT], [w, S.INT],
         [Math.round(d * 10000) / 10000, S.USD], [Math.round(d * cny * 100) / 100, S.CNY]]);
     }
     const sh3 = sheet(rows3, [20, 10, 20, 10, 10, 12, 11, 11], { freeze: 3 });
@@ -768,7 +772,7 @@ const XL = (() => {
       for (const c of a.candidates) {
         const sp = c.spec || {}, sv = base ? Math.round((1 - c.unit_krw / base) * 100) : null;
         rows4.push([[r.part, S.BCELL], [r.qty, S.INT], [c.grade, LV[c.grade_level] || S.CELL], [c.score, S.INT], [c.mfr, S.CELL],
-          [c.china ? "중국" : "", c.china ? S.R : S.CELL], [c.mpn, S.CELL], [siteX(c.site), S.CELL],
+          [c.china ? "중국" : "", c.china ? S.R : S.CELL], [c.mpn, S.CELL], [siteX(c.site, c.ship), S.CELL],
           [link(c.url, "보기"), S.LINK], [link(c.datasheet, "PDF 보기"), S.LINK], [c.stock || "없음", S.INT],
           [c.unit_krw, S.INT], [c.total_krw, S.INT], [c.unit_usd, S.USD],
           [sv === null ? "" : sv > 0 ? `${sv}% 싸요` : sv < 0 ? `${-sv}% 비싸요` : "같음", S.CELL],

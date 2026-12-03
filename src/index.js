@@ -15,7 +15,7 @@
 // 무료 요금제 한도: 요청 하나당 바깥 호출 50번 -> 한 번에 5개 부품까지만 받고, 화면이 나눠 보냄
 // 엑셀은 화면(브라우저)에서 직접 만듦 (서버 CPU 한도 아끼기)
 
-const BATCH = 4;  // 사이트 3곳 × 부품 4개 = 바깥 호출 약 40번 (무료 한도 50번)
+const BATCH = 4;  // 부품 하나에 바깥 호출 약 8~9번 (Mouser 1, Digi-Key 1, TME 4~5, element14 1~2) × 4개 = 약 36번 (무료 한도 50번)
 const CACHE_SECONDS = 30 * 60;
 const SAFETY = { "공인": ["① 안전 · 공인", 1], "중간": ["② 확인 필요", 2], "브로커": ["③ 가품 주의", 3] };
 
@@ -56,13 +56,13 @@ function parsePrice(text) {
   return [parseFloat(num), currency];
 }
 
-let RATES = { day: "", krw: 1400, cny: 7.1, eur: 0.92, pln: 4.0 };
+let RATES = { day: "", krw: 1400, cny: 7.1, eur: 0.92, pln: 4.0, sgd: 1.3, gbp: 0.78, aud: 1.5 };
 async function getRates() {
   const today = new Date().toISOString().slice(0, 10);
   if (RATES.day === today) return RATES;
   try {
     const r = (await http("https://open.er-api.com/v6/latest/USD")).rates;
-    RATES = { day: today, krw: r.KRW, cny: r.CNY, eur: r.EUR, pln: r.PLN };
+    RATES = { day: today, krw: r.KRW, cny: r.CNY, eur: r.EUR, pln: r.PLN, sgd: r.SGD, gbp: r.GBP, aud: r.AUD };
   } catch (e) { /* 실패하면 지난 값 그대로 */ }
   return RATES;
 }
@@ -80,6 +80,12 @@ const PARAM_MAP = [
   ["capacitance", "용량"], ["memory size", "용량"], ["memory capacity", "용량"],
   ["voltage rating - ac", "전압"], ["voltage rating - dc", "전압"], ["rated voltage", "전압"], ["operating voltage", "전압"],
   ["power (watts)", "전력"], ["output power", "전력"],
+  // element14 사양 이름
+  ["drain source voltage", "전압"], ["repetitive reverse voltage", "전압"], ["collector emitter voltage", "전압"],
+  ["continuous drain current", "전류"], ["forward current if", "전류"], ["dc collector current", "전류"],
+  ["drain source on resistance", "온저항"], ["on resistance rds", "온저항"],
+  ["transistor case style", "패키지"], ["diode case style", "패키지"], ["ic case / package", "패키지"], ["igbt case style", "패키지"],
+  ["dram density", "용량"], ["power rating", "전력"],
 ];
 
 function specFromParams(params) {
@@ -396,12 +402,106 @@ async function tmeAlternatives(env, fam, orig, krw) {
   return tmeOffers(env, pick, krw);
 }
 
+
+// ---------------------------------------------------------------- element14 (Farnell 계열, 공인)
+// 키 하나(E14_KEY). 한국 매장 kr.element14.com 값을 씀. 출고는 주로 싱가포르, 창고 정보가 있으면 그 나라로 표시
+const E14_API = "https://api.element14.com/catalog/products";
+const e14Store = (env) => env.E14_STORE || "kr.element14.com";
+// 매장별 가격 통화 (값이 다르게 나오면 Cloudflare 에 E14_CURRENCY 로 덮어씀)
+const E14_CURRENCY = { "kr.element14.com": "KRW", "sg.element14.com": "SGD", "au.element14.com": "AUD", "uk.farnell.com": "GBP",
+  "export.farnell.com": "USD", "www.newark.com": "USD", "de.farnell.com": "EUR" };
+let E14_NEXT = 0;
+async function e14Slot() {  // 무료 키는 1초 2번 정도라 간격을 둠
+  const now = Date.now(), at = Math.max(now, E14_NEXT);
+  E14_NEXT = at + 550;
+  if (at > now) await sleep(at - now);
+}
+async function e14Get(env, term, n = 10) {
+  const qs = new URLSearchParams({
+    term, "storeInfo.id": e14Store(env), "resultsSettings.offset": "0", "resultsSettings.numberOfResults": String(n),
+    "resultsSettings.responseGroup": "large", "callInfo.omitXmlSchema": "false", "callInfo.responseDataFormat": "json",
+    "callinfo.apiKey": env.E14_KEY,
+  });
+  for (let attempt = 0; ; attempt++) {
+    await e14Slot();
+    try {
+      const res = await http(`${E14_API}?${qs}`);
+      // 부품번호 검색은 manufacturerPartNumberSearchReturn, 글자 검색은 keywordSearchReturn
+      const ret = Object.values(res || {}).find(v => v && typeof v === "object" && ("products" in v || "numberOfResults" in v)) || {};
+      return ret.products || [];
+    } catch (e) {
+      if ((e.status === 429 || e.status === 403 && /rate|limit|qps/i.test(e.message)) && attempt < 2) { await sleep(1200 * (attempt + 1)); continue; }
+      throw e;
+    }
+  }
+}
+const WAREHOUSE_CC = [[/singapore|\bsg\b|sin/i, "SG"], [/\buk\b|united kingdom|leeds|great britain|\bgb\b/i, "GB"],
+  [/\bus\b|usa|united states|gaffney|newark/i, "US"], [/liege|belgium|\bbe\b|\beu\b/i, "BE"], [/china|shanghai|\bcn\b/i, "CN"],
+  [/australia|\bau\b/i, "AU"], [/japan|\bjp\b/i, "JP"]];
+const ccOf = (w) => { for (const [re, cc] of WAREHOUSE_CC) if (re.test(String(w || ""))) return cc; return ""; };
+function e14Offers(env, products) {
+  const store = e14Store(env), cur = env.E14_CURRENCY || E14_CURRENCY[store] || "USD";
+  const toUsd = (v) => {
+    if (!(v > 0)) return null;
+    if (cur === "USD") return v;
+    const r = { KRW: RATES.krw, SGD: RATES.sgd, AUD: RATES.aud, GBP: RATES.gbp, EUR: RATES.eur, CNY: RATES.cny }[cur];
+    return r ? v / r : null;
+  };
+  return products.map(p => {
+    const pack = Math.max(1, parseInt(p.packSize, 10) || 1);
+    const perPack = /pack|reel|roll/i.test(String(p.unitOfMeasure || "")) && pack > 1;
+    const breaks = [];
+    for (const pr of p.prices || []) {
+      const usd = toUsd(parseFloat(pr.cost));
+      if (usd) breaks.push(perPack ? [(parseInt(pr.from, 10) || 1) * pack, usd / pack] : [parseInt(pr.from, 10) || 1, usd]);
+    }
+    const st = p.stock || {};
+    const parts = [...(st.breakdown || []), ...(st.regionalBreakdown || [])];
+    const top = parts.filter(b => (parseInt(b.inv ?? b.level, 10) || 0) > 0).sort((a, b) => (parseInt(b.inv ?? b.level, 10) || 0) - (parseInt(a.inv ?? a.level, 10) || 0))[0];
+    const ship = ccOf(top && top.warehouse) || ccOf(st.nominatedWarehouseDetails && JSON.stringify(st.nominatedWarehouseDetails)) || "SG";
+    const lead = parseInt(st.leastLeadTime, 10);
+    const attrs = (p.attributes || []).map(a => {
+      const v = String(a.attributeValue || ""), u = String(a.attributeUnit || "");
+      if (/^ohm$/i.test(u) && parseFloat(v) > 0 && parseFloat(v) < 1) return [a.attributeLabel, `${Math.round(parseFloat(v) * 10000) / 10}mΩ`];
+      return [a.attributeLabel, `${v}${u && !v.includes(u) ? u.replace(/^ohm$/i, "Ω") : ""}`];
+    });
+    const ps = String(p.productStatus || "").toUpperCase();
+    const status = /NO_LONGER_MANUFACTURED|OBSOLETE/.test(ps) ? "단종 (element14)" : /NO_LONGER_STOCKED/.test(ps) ? "element14 취급 끝" :
+                   /DIRECT_SHIP/.test(ps) ? "" : "";
+    const ds = (p.datasheets || []).find(d => /\.pdf/i.test(d.url || "")) || (p.datasheets || [])[0];
+    const sku = p.sku || "";
+    const mpn = p.translatedManufacturerPartNumber || "";
+    return {
+      site: "element14", auth: "공인", mpn, mfr: p.brandName || p.vendorName || "", desc: p.displayName || "",
+      pkg: perPack ? `${pack}개 묶음` : "", stock: parseInt(st.level ?? p.inv, 10) || 0,
+      moq: (parseInt(p.translatedMinimumOrderQuality, 10) || 1) * (perPack ? pack : 1),
+      breaks: breaks.sort((a, b) => a[0] - b[0]), lead: lead > 0 ? `${lead}일` : "",
+      url: p.productURL || (sku ? `https://${store}/search?st=${encodeURIComponent(sku)}` : `https://${store}/search?st=${encodeURIComponent(mpn)}`),
+      datasheet: ds ? fixUrl(ds.url) : "", spec: specFromParams(attrs), spec_guess: specFromText(p.displayName), status, ship,
+    };
+  });
+}
+async function searchElement14(env, part) {
+  let products = await e14Get(env, "manuPartNum:" + part, 10);
+  if (!products.length && part.length >= 3) {
+    products = await e14Get(env, "any:" + part, 10);
+    const want = normMpn(part);
+    products = products.filter(p => { const m = normMpn(p.translatedManufacturerPartNumber); return m && (m.includes(want) || want.includes(m)); });
+  }
+  return e14Offers(env, products);
+}
+async function e14Alternatives(env, q) {
+  const products = await e14Get(env, "any:" + String(q || "").replace(/\|/g, " ").slice(0, 60), 50).catch(() => []);
+  return e14Offers(env, products);
+}
+
 // ---------------------------------------------------------------- 검색 + 정렬
 function sources(env) {
   const list = [];
   if (env.MOUSER_KEY) list.push(["Mouser", (part, krw) => searchMouser(env, part, krw)]);
   if (env.DIGIKEY_CLIENT_ID && env.DIGIKEY_CLIENT_SECRET) list.push(["DigiKey", (part) => searchDigiKey(env, part)]);
   if (env.TME_TOKEN && env.TME_SECRET) list.push(["TME", (part, krw) => searchTME(env, part, krw)]);
+  if (env.E14_KEY) list.push(["element14", (part) => searchElement14(env, part)]);
   return list;
 }
 
@@ -478,7 +578,7 @@ function result(part, qty, offers, krw, cny) {
         unit_krw: u ? Math.round(u * krw) : null, total_krw: u ? Math.round(u * krw * o.order_qty) : null,
         unit_usd: u ? Math.round(u * 10000) / 10000 : null, unit_cny: u ? Math.round(u * cny * 100) / 100 : null,
         lead: o.lead || "", spec: o.spec || {}, status: o.status || "", url: o.url || "",
-        datasheet: o.datasheet || "", desc: o.desc || "", cat: o.cat || "",
+        datasheet: o.datasheet || "", desc: o.desc || "", cat: o.cat || "", ship: o.ship || "",
         breaks: o.breaks.map(([q, p]) => [q, Math.round(p * krw), Math.round(p * 10000) / 10000]),
       };
     }),
@@ -657,6 +757,7 @@ async function findAlternatives(env, ctx, body) {
       return parseDigiKeyProducts([...(res.ExactMatches || []), ...(res.Products || [])]);
     }]);
     if (env.MOUSER_KEY) jobs.push(["Mouser", () => mouserKeyword(env, q.mouser, krw)]);
+    if (env.E14_KEY) jobs.push(["element14", () => e14Alternatives(env, q.mouser)]);
     if (env.TME_TOKEN && env.TME_SECRET && fam !== "other" && fam !== "mosfet") jobs.push(["TME", () => tmeAlternatives(env, fam, orig, krw)]);
     const found = await Promise.all(jobs.map(async ([name, fn]) => {
       try { return await fn(); } catch (e) { errors.push(`${name}: ${e.message}`); return []; }
@@ -694,7 +795,7 @@ async function findAlternatives(env, ctx, body) {
       stock: o.stock, moq: o.moq || 1, order_qty: o.order_qty,
       unit_krw: Math.round(o.unit * krw), total_krw: Math.round(o.unit * krw * o.order_qty),
       unit_usd: Math.round(o.unit * 10000) / 10000, unit_cny: Math.round(o.unit * cny * 100) / 100,
-      lead: o.lead || "", spec: o.spec || {}, status: o.status || "", url: o.url || "", datasheet: o.datasheet || "",
+      lead: o.lead || "", spec: o.spec || {}, status: o.status || "", url: o.url || "", datasheet: o.datasheet || "", ship: o.ship || "",
       score: sc.score, grade: g, grade_level: level, diffs: sc.diffs,
     });
   }
@@ -709,7 +810,7 @@ async function findAlternatives(env, ctx, body) {
     .sort((a, b) => (a.grade_level - b.grade_level) || ((b.stock >= qty) - (a.stock >= qty)) || (a.unit_krw - b.unit_krw))
     .slice(0, 12);
   return { family: fam, family_ko: FAMILY_KO[fam], query: q, orig, candidates: list, errors,
-           note: (env.TME_TOKEN && env.TME_SECRET ? "Mouser·Digi-Key·TME 에서 찾았어요." : "지금은 Mouser·Digi-Key 에서만 찾아요. TME 키를 넣으면 중국 제품(BASiC 등)이 더 나와요.") + " LCSC 는 키가 오면 붙여요." };
+           note: (env.TME_TOKEN && env.TME_SECRET ? `Mouser·Digi-Key·TME${env.E14_KEY ? "·element14" : ""} 에서 찾았어요.` : "지금은 Mouser·Digi-Key 에서만 찾아요. TME 키를 넣으면 중국 제품(BASiC 등)이 더 나와요.") + " LCSC 는 키가 오면 붙여요." };
 }
 
 // ---------------------------------------------------------------- 나만의 대체품 목록 (KV "ALTS", 키 하나 "mylist")
