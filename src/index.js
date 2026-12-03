@@ -15,7 +15,7 @@
 // 무료 요금제 한도: 요청 하나당 바깥 호출 50번 -> 한 번에 5개 부품까지만 받고, 화면이 나눠 보냄
 // 엑셀은 화면(브라우저)에서 직접 만듦 (서버 CPU 한도 아끼기)
 
-const BATCH = 5;  // 사이트 3곳 × 부품 5개 = 바깥 호출 약 35번 (무료 한도 50번)
+const BATCH = 4;  // 사이트 3곳 × 부품 4개 = 바깥 호출 약 40번 (무료 한도 50번)
 const CACHE_SECONDS = 30 * 60;
 const SAFETY = { "공인": ["① 안전 · 공인", 1], "중간": ["② 확인 필요", 2], "브로커": ["③ 가품 주의", 3] };
 
@@ -308,11 +308,18 @@ async function tmeOffers(env, products, krw) {
   if (!products.length) return [];
   const symbols = products.map(p => p.symbol).slice(0, 50);
   const country = tmeCountry(env);
-  const [data, params] = await Promise.all([
+  const [data, params, files] = await Promise.all([
     tmeGet(env, "/products/data", { symbols, scope: ["prices", "stock"], currency: "USD", country }),
     tmeGet(env, "/products/parameters", { symbols, country }).catch(() => null),
+    tmeGet(env, "/products/files", { symbols, country }).catch(() => null),
   ]);
-  const dataBy = {}, parBy = {};
+  const dataBy = {}, parBy = {}, dsBy = {};
+  for (const d of (((files || {}).data || {}).elements) || []) {
+    const docs = ((d.documents || {}).elements) || [];
+    const pick = docs.find(x => /datasheet|^dte$|karta|data sheet/i.test(`${x.type} ${x.file_name}`) && /\.pdf/i.test(x.url || x.file_name || "")) ||
+                 docs.find(x => /\.pdf/i.test(x.url || x.file_name || ""));
+    if (pick && pick.url) dsBy[d.symbol] = fixUrl(pick.url);
+  }
   for (const d of ((data || {}).data || {}).elements || []) dataBy[d.symbol] = d;
   for (const d of (((params || {}).data || {}).elements) || []) parBy[d.symbol] = d;
   const toUsd = (v, cur) => cur === "USD" || !cur ? v : cur === "EUR" && RATES.eur ? v / RATES.eur : cur === "PLN" && RATES.pln ? v / RATES.pln : null;
@@ -336,7 +343,7 @@ async function tmeOffers(env, products, krw) {
     return {
       site: "TME", auth: "공인", mpn: tmeMpn(p), mfr: (p.manufacturer || {}).name || "", desc: p.description || "",
       pkg: "", stock: parseInt(d.stock_quantity, 10) || 0, moq: parseInt(p.minimal_amount, 10) || 1,
-      breaks: breaks.sort((a, b) => a[0] - b[0]), lead: "", url: tmeUrl(p.symbol), datasheet: "",
+      breaks: breaks.sort((a, b) => a[0] - b[0]), lead: "", url: tmeUrl(p.symbol), datasheet: dsBy[p.symbol] || "",
       spec: specFromParams(plist), spec_guess: specFromText(p.description), status,
     };
   });

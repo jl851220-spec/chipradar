@@ -491,12 +491,12 @@ function altBlock(r, i, mobile) {
       ${c.status ? `<div class="warn">${esc(c.status)}</div>` : ""}
       <div class="line links">${link(c.url, "사이트에서 보기")}${link(c.datasheet, "PDF")} ${starBtn(r, i, a.candidates.indexOf(c))}</div></div>`).join("") + note + `</div>`;
   return `<div class="alt">${head}<table><thead><tr>
-    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지</th><th>데이터시트</th><th>재고</th><th>단가 (₩)</th><th>원래보다</th><th>합계 (₩)</th><th>사양</th><th>다른 점</th><th>경고</th><th>내 목록</th>
+    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지 (바로가기)</th><th>데이터시트</th><th>재고</th><th>단가 (₩)</th><th>원래보다</th><th>합계 (₩)</th><th>사양</th><th>다른 점</th><th>경고</th><th>내 목록</th>
   </tr></thead><tbody>` + a.candidates.map((c, k) => `<tr>
       <td class="c"><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span></td>
       <td>${esc(c.mfr)} ${c.china ? '<span class="cn">중국</span>' : ""}</td>
-      <td title="${esc(c.desc)}">${esc(c.mpn)}</td><td>${esc(c.site)}</td>
-      <td class="c">${link(c.url, "보기")}</td><td class="c">${link(c.datasheet, "PDF")}</td>
+      <td title="${esc(c.desc)}">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.mpn)}</b></a>` : esc(c.mpn)}</td><td>${esc(c.site)}</td>
+      <td class="c">${link(c.url, c.site + "에서 보기 ↗")}</td><td class="c">${link(c.datasheet, "PDF 보기")}</td>
       <td class="n">${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</td>
       <td class="n krw">${won(c.unit_krw)}</td><td class="c">${saveTxt(c)}</td><td class="n">${won(c.total_krw)}</td>
       <td class="spec">${esc(SPEC_KEYS.map(k => c.spec[k]).filter(Boolean).join(" · "))}</td>
