@@ -2,17 +2,18 @@
 // PC 버전(server.py + mouser.py + digikey.py + common.py)을 JavaScript로 옮긴 것
 //
 // API 키는 코드에 넣지 않음. Cloudflare 화면의 "Variables and Secrets"에 비밀값으로 넣음:
-//   MOUSER_KEY, DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET
+//   MOUSER_KEY, DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET, TME_TOKEN, TME_SECRET (TME_COUNTRY 는 선택, 기본 KR)
 //
 // 주소
 //   GET  /api/info     검색 사이트 목록, 환율
 //   POST /api/search   {"items":[{"part":"C3M0065090D","qty":100}, ...]}  (한 번에 최대 BATCH 개)
+//   POST /api/alternatives {"part","mpn","qty","desc","spec"}  -> 비슷한 사양의 대체품 후보 (6단계)
 //   그 밖의 주소는 public/ 폴더의 화면 파일
 //
-// 무료 요금제 한도: 요청 하나당 바깥 호출 50번 -> 한 번에 8개 부품까지만 받고, 화면이 8개씩 나눠 보냄
+// 무료 요금제 한도: 요청 하나당 바깥 호출 50번 -> 한 번에 5개 부품까지만 받고, 화면이 나눠 보냄
 // 엑셀은 화면(브라우저)에서 직접 만듦 (서버 CPU 한도 아끼기)
 
-const BATCH = 8;
+const BATCH = 5;  // 사이트 3곳 × 부품 5개 = 바깥 호출 약 35번 (무료 한도 50번)
 const CACHE_SECONDS = 30 * 60;
 const SAFETY = { "공인": ["① 안전 · 공인", 1], "중간": ["② 확인 필요", 2], "브로커": ["③ 가품 주의", 3] };
 
@@ -53,13 +54,13 @@ function parsePrice(text) {
   return [parseFloat(num), currency];
 }
 
-let RATES = { day: "", krw: 1400, cny: 7.1 };
+let RATES = { day: "", krw: 1400, cny: 7.1, eur: 0.92, pln: 4.0 };
 async function getRates() {
   const today = new Date().toISOString().slice(0, 10);
   if (RATES.day === today) return RATES;
   try {
     const r = (await http("https://open.er-api.com/v6/latest/USD")).rates;
-    RATES = { day: today, krw: r.KRW, cny: r.CNY };
+    RATES = { day: today, krw: r.KRW, cny: r.CNY, eur: r.EUR, pln: r.PLN };
   } catch (e) { /* 실패하면 지난 값 그대로 */ }
   return RATES;
 }
@@ -71,6 +72,9 @@ const PARAM_MAP = [
   ["current - continuous drain", "전류"], ["id - continuous drain", "전류"],
   ["current - average rectified", "전류"], ["current - collector", "전류"],
   ["rds on", "온저항"], ["supplier device package", "패키지"], ["package / case", "패키지"],
+  ["drain-source voltage", "전압"], ["max. reverse voltage", "전압"], ["collector-emitter voltage", "전압"],
+  ["drain current", "전류"], ["load current", "전류"], ["forward current", "전류"], ["collector current", "전류"],
+  ["on-state resistance", "온저항"], ["drain-source on-resistance", "온저항"], ["case", "패키지"],
 ];
 
 function specFromParams(params) {
@@ -128,7 +132,10 @@ async function searchMouser(env, part, krw) {
     parts = (res.SearchResults || {}).Parts || [];
     if (parts.length) break;
   }
-  return parts.slice(0, 10).map(p => {
+  return parts.slice(0, 10).map(p => parseMouserPart(p, krw));
+}
+
+function parseMouserPart(p, krw) {
     const breaks = [];
     for (const pb of p.PriceBreaks || []) {
       try {
@@ -152,7 +159,13 @@ async function searchMouser(env, part, krw) {
       lead: lead.startsWith("0") ? "" : lead, url: p.ProductDetailUrl || "", datasheet: p.DataSheetUrl || "",
       spec: specFromParams(attrs), spec_guess: specFromText(p.Description), status: status.join(" / "),
     };
-  });
+}
+
+async function mouserKeyword(env, keyword, krw) {
+  const url = `https://api.mouser.com/api/v1/search/keyword?apiKey=${encodeURIComponent(env.MOUSER_KEY)}`;
+  const res = await http(url, { body: { SearchByKeywordRequest: { keyword, records: 50, startingRecord: 0, searchOptions: "InStock" } } });
+  if (res.Errors && res.Errors.length) throw new Error(res.Errors.map(e => e.Message || JSON.stringify(e)).join("; "));
+  return ((res.SearchResults || {}).Parts || []).map(p => parseMouserPart(p, krw));
 }
 
 // ---------------------------------------------------------------- Digi-Key
@@ -169,21 +182,28 @@ async function dkToken(env, force = false) {
 
 const fixUrl = (u) => { u = String(u || "").trim(); return u.startsWith("//") ? "https:" + u : u; };
 
-async function searchDigiKey(env, part) {
+async function digikeyKeyword(env, keywords, limit) {
   const call = async (force) => http("https://api.digikey.com/products/v4/search/keyword", {
-    body: { Keywords: part, Limit: 10, Offset: 0 },
+    body: { Keywords: keywords, Limit: limit, Offset: 0 },
     headers: {
       Authorization: "Bearer " + await dkToken(env, force),
       "X-DIGIKEY-Client-Id": env.DIGIKEY_CLIENT_ID,
       "X-DIGIKEY-Locale-Site": "US", "X-DIGIKEY-Locale-Language": "en", "X-DIGIKEY-Locale-Currency": "USD",
     },
   });
-  let res;
-  try { res = await call(false); }
-  catch (e) { if (e.status !== 401) throw e; res = await call(true); }
+  try { return await call(false); }
+  catch (e) { if (e.status !== 401) throw e; return await call(true); }
+}
+
+async function searchDigiKey(env, part) {
+  const res = await digikeyKeyword(env, part, 10);
   const products = (res.ExactMatches && res.ExactMatches.length ? res.ExactMatches : res.Products) || [];
+  return parseDigiKeyProducts(products.slice(0, 10));
+}
+
+function parseDigiKeyProducts(products) {
   const offers = [];
-  for (const p of products.slice(0, 10)) {
+  for (const p of products) {
     const mfr = (p.Manufacturer || {}).Name || "";
     const desc = (p.Description || {}).ProductDescription || "";
     const lw = p.ManufacturerLeadWeeks;
@@ -212,11 +232,120 @@ async function searchDigiKey(env, part) {
   return offers;
 }
 
+// ---------------------------------------------------------------- TME (공인 유통사, 2026년 새 API)
+// 키: Cloudflare 비밀값 TME_TOKEN(50자 토큰), TME_SECRET(20자 앱 시크릿)
+// 인증: POST https://api.tme.eu/auth/token (Basic 인증, client_credentials) -> Bearer 토큰 (약 5분)
+// 중국 브랜드(BASiC 등)를 공인 경로로 파는 곳이라 대체품 찾기에 특히 쓸모 있음
+const TME_API = "https://api.tme.eu";
+let TME_AUTH = { token: "", expires: 0 };
+
+async function tmeToken(env, force = false) {
+  if (!force && TME_AUTH.token && Date.now() < TME_AUTH.expires - 20000) return TME_AUTH.token;
+  const res = await http(TME_API + "/auth/token", {
+    form: true, body: { grant_type: "client_credentials" },
+    headers: { Authorization: "Basic " + btoa(`${env.TME_TOKEN}:${env.TME_SECRET}`) },
+  });
+  TME_AUTH = { token: res.access_token, expires: Date.now() + (parseInt(res.expires_in, 10) || 300) * 1000 };
+  return TME_AUTH.token;
+}
+
+async function tmeGet(env, path, params) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (Array.isArray(v)) v.forEach(x => qs.append(k + "[]", x));
+    else if (v !== undefined && v !== null && v !== "") qs.append(k, v);
+  }
+  const call = async (force) => http(`${TME_API}${path}?${qs}`, {
+    headers: { Authorization: "Bearer " + await tmeToken(env, force), "Accept-Language": "en", "request-context": "anonymous" },
+  });
+  try { return await call(false); }
+  catch (e) { if (e.status !== 401) throw e; return await call(true); }
+}
+
+const tmeCountry = (env) => env.TME_COUNTRY || "KR";
+const tmeUrl = (symbol) => `https://www.tme.eu/en/details/${encodeURIComponent(String(symbol).toLowerCase())}/`;
+const tmeMpn = (p) => {
+  const ms = p.manufacturer_symbols || [];
+  const first = ms[0];
+  return (typeof first === "string" ? first : first && (first.symbol || first.value)) || p.symbol || "";
+};
+
+// 상품 목록(products) -> 가격·재고·사양을 붙여 표준 offer 로
+async function tmeOffers(env, products, krw) {
+  if (!products.length) return [];
+  const symbols = products.map(p => p.symbol).slice(0, 50);
+  const country = tmeCountry(env);
+  const [data, params] = await Promise.all([
+    tmeGet(env, "/products/data", { symbols, scope: ["prices", "stock"], currency: "USD", country }),
+    tmeGet(env, "/products/parameters", { symbols, country }).catch(() => null),
+  ]);
+  const dataBy = {}, parBy = {};
+  for (const d of ((data || {}).data || {}).elements || []) dataBy[d.symbol] = d;
+  for (const d of (((params || {}).data || {}).elements) || []) parBy[d.symbol] = d;
+  const toUsd = (v, cur) => cur === "USD" || !cur ? v : cur === "EUR" && RATES.eur ? v / RATES.eur : cur === "PLN" && RATES.pln ? v / RATES.pln : null;
+  return products.map(p => {
+    const d = dataBy[p.symbol] || {}, pr = d.prices || {};
+    const breaks = [];
+    for (const e of pr.elements || []) {
+      const usd = toUsd(parseFloat(e.price), pr.currency);
+      if (usd) breaks.push([parseInt(e.amount, 10) || 1, usd]);
+    }
+    const plist = (((parBy[p.symbol] || {}).parameters || {}).elements || [])
+      .map(x => [x.name, (x.values || []).map(v => v.value).join(", ")]);
+    const statusList = (p.product_status || []).map(s => String(s).toUpperCase());
+    const status = statusList.some(s => /END|DISCONTINU|NOT_IN_OFFER|CANNOT_BE_ORDERED/.test(s)) ? "단종 또는 주문 불가 (TME)" : "";
+    return {
+      site: "TME", auth: "공인", mpn: tmeMpn(p), mfr: (p.manufacturer || {}).name || "", desc: p.description || "",
+      pkg: "", stock: parseInt(d.stock_quantity, 10) || 0, moq: parseInt(p.minimal_amount, 10) || 1,
+      breaks: breaks.sort((a, b) => a[0] - b[0]), lead: "", url: tmeUrl(p.symbol), datasheet: "",
+      spec: specFromParams(plist), spec_guess: specFromText(p.description), status,
+    };
+  });
+}
+
+async function searchTME(env, part, krw) {
+  const country = tmeCountry(env);
+  let res = await tmeGet(env, "/products", { mpns: [part], country }).catch(() => null);
+  let products = ((res || {}).data || {}).elements || [];
+  if (!products.length && part.length >= 2) {
+    res = await tmeGet(env, "/products/search", { phrase: part.slice(0, 40), scope: ["products"], limit: 10, country });
+    products = ((((res || {}).data || {}).products || {}).elements) || [];
+    // 글자 검색은 엉뚱한 부품도 섞여 나오므로, 부품번호가 겹치는 것만 남김
+    const want = String(part).toUpperCase().replace(/[^A-Z0-9]/g, "");
+    products = products.filter(p => {
+      const m = tmeMpn(p).toUpperCase().replace(/[^A-Z0-9]/g, ""), sy = String(p.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      return (m && (m.includes(want) || want.includes(m))) || (sy && (sy.includes(want) || want.includes(sy)));
+    });
+  }
+  return tmeOffers(env, products.slice(0, 10), krw);
+}
+
+// 대체품용: 제품군 낱말로 넓게 찾은 뒤, 설명 글의 전압으로 먼저 거르고 상위 것만 가격·사양 조회
+async function tmeAlternatives(env, fam, orig, krw) {
+  const phrases = { sic_mosfet: ["SiC MOSFET", "N-MOSFET SiC", "SiC"], sic_diode: ["SiC Schottky", "Schottky SiC"],
+    gan: ["GaN transistor", "GaN"], igbt: ["IGBT"], gate_driver: ["gate driver", "isolated driver"] }[fam] || [];
+  const country = tmeCountry(env);
+  let products = [];
+  for (const phrase of phrases) {
+    const res = await tmeGet(env, "/products/search", { phrase, scope: ["products"], limit: 100, country });
+    products = ((((res || {}).data || {}).products || {}).elements) || [];
+    if (products.length) break;
+  }
+  const ov = volts(orig["전압"]);
+  const pick = products.filter(p => {
+    if (family(p.description, {}) !== fam) return false;
+    const v = volts(p.description);
+    return !ov || !v || (v >= ov * 0.98 && v <= ov * 2.2);
+  }).slice(0, 40);
+  return tmeOffers(env, pick, krw);
+}
+
 // ---------------------------------------------------------------- 검색 + 정렬
 function sources(env) {
   const list = [];
   if (env.MOUSER_KEY) list.push(["Mouser", (part, krw) => searchMouser(env, part, krw)]);
   if (env.DIGIKEY_CLIENT_ID && env.DIGIKEY_CLIENT_SECRET) list.push(["DigiKey", (part) => searchDigiKey(env, part)]);
+  if (env.TME_TOKEN && env.TME_SECRET) list.push(["TME", (part, krw) => searchTME(env, part, krw)]);
   return list;
 }
 
@@ -303,6 +432,164 @@ function result(part, qty, offers, krw, cny) {
   };
 }
 
+// ---------------------------------------------------------------- 대체품 찾기 (6단계)
+// 원래 부품의 사양(전압·전류·온저항·패키지)으로 비슷한 제품을 찾아 점수를 매김
+// 지금은 Mouser·Digi-Key 에서 찾음. LCSC·TME 키가 생기면 여기에 붙임
+const CHINA_BRANDS = ["basic semi", "基本半导体", "sanan", "三安", "byd", "比亚迪", "inventchip", "瞻芯", "starpower", "斯达",
+  "silan", "士兰", "cr micro", "china resources", "华润", "yangjie", "扬杰", "nce power", "新洁能", "wayon", "维安",
+  "jscj", "changjing", "长晶", "slkor", "萨科微", "lonten", "龙腾", "novosense", "纳芯微", "chipanalog", "川土",
+  "innoscience", "英诺赛科", "hestia", "派恩杰", "pn junction", "wolfspeed china", "global power", "泰科天润", "unisic", "揚傑"];
+const isChina = (mfr) => { const m = String(mfr || "").toLowerCase(); return CHINA_BRANDS.some(b => m.includes(b)); };
+
+function num(text, re) {
+  const m = String(text || "").replace(/,/g, "").match(re);
+  return m ? parseFloat(m[1]) : null;
+}
+const volts = (t) => { const k = num(t, /(\d+(?:\.\d+)?)\s*kV/i); if (k !== null) return k * 1000; return num(t, /(\d+(?:\.\d+)?)\s*V\b/i); };
+const amps = (t) => num(t, /(\d+(?:\.\d+)?)\s*A\b/);
+function ohms(t) {
+  const s = String(t || "");
+  let m = s.match(/(\d+(?:\.\d+)?)\s*(m|milli)\s*(Ω|ohm)/i);
+  if (m) return parseFloat(m[1]) / 1000;
+  m = s.match(/(\d+(?:\.\d+)?)\s*(Ω|ohm)/i);
+  return m ? parseFloat(m[1]) : null;
+}
+const normPkg = (p) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^TO247(\d)L?$/, "TO247$1");
+const normMpn = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const fmtR = (r) => r === null ? "" : r < 1 ? `${Math.round(r * 1000)}mΩ` : `${r}Ω`;
+
+function family(desc, spec) {
+  const d = String(desc || "").toLowerCase();
+  if (/sic|silicon carbide/.test(d) && /fet|mosfet/.test(d)) return "sic_mosfet";
+  if (/sic|silicon carbide/.test(d) && /schottky|diode|sbd/.test(d)) return "sic_diode";
+  if (/gan/.test(d) && /fet|hemt|transistor/.test(d)) return "gan";
+  if (/igbt/.test(d)) return "igbt";
+  if (/gate dr|gate dvr|gate driver|gate drvr/.test(d)) return "gate_driver";
+  if (/mosfet|fet/.test(d)) return "mosfet";
+  return "other";
+}
+
+const FAMILY_KO = { sic_mosfet: "SiC MOSFET", sic_diode: "SiC 쇼트키 다이오드", gan: "GaN 트랜지스터", igbt: "IGBT",
+  gate_driver: "게이트 드라이버", mosfet: "MOSFET", other: "기타" };
+
+function queries(fam, spec, desc) {
+  const v = volts(spec["전압"]) || volts(desc);
+  const vs = v ? `${v >= 1000 ? (v / 1000) + "kV" : v + "V"}` : "";
+  const vplain = v ? `${v}V` : "";
+  switch (fam) {
+    case "sic_mosfet": return { dk: `SICFET N-CH ${vplain}`.trim(), mouser: `SiC MOSFET ${vplain}`.trim() };
+    case "sic_diode": return { dk: `DIODE SIC SCHOTTKY ${vplain}`.trim(), mouser: `SiC Schottky diode ${vplain}`.trim() };
+    case "gan": return { dk: `GANFET ${vplain}`.trim(), mouser: `GaN FET ${vplain}`.trim() };
+    case "igbt": return { dk: `IGBT ${vplain}`.trim(), mouser: `IGBT ${vplain}`.trim() };
+    case "gate_driver": return { dk: "ISOLATED GATE DRIVER 2CH", mouser: "isolated gate driver dual channel" };
+    default: {
+      const words = String(desc || "").split(/\s+/).filter(w => !/\d/.test(w)).slice(0, 4).join(" ");
+      return { dk: (words + " " + vplain).trim(), mouser: (words + " " + vs).trim() };
+    }
+  }
+}
+
+// 0~100 점. 원래 부품보다 나쁘면 깎고, 전압이 모자라면 제외
+function score(orig, cand, fam) {
+  const diffs = [];
+  let pts = 0, max = 0;
+  const ov = volts(orig["전압"]), cv = volts(cand["전압"]);
+  max += 30;
+  if (ov && cv) {
+    if (cv < ov * 0.98) return null;                       // 전압 모자람 -> 대체 불가
+    if (cv <= ov * 1.4) { pts += 30; if (cv > ov * 1.02) diffs.push(`전압 ${cv}V (더 높음)`); }
+    else { pts += 20; diffs.push(`전압 ${cv}V (훨씬 높음, 비쌀 수 있음)`); }
+  } else pts += 10;
+  const needR = fam === "sic_mosfet" || fam === "mosfet" || fam === "gan";
+  if (needR) {
+    max += 30;
+    const orr = ohms(orig["온저항"]), cr = ohms(cand["온저항"]);
+    if (orr && cr) {
+      if (cr <= orr * 1.1) { pts += 30; if (cr < orr * 0.9) diffs.push(`온저항 ${fmtR(cr)} (더 좋음)`); }
+      else if (cr <= orr * 1.3) { pts += 18; diffs.push(`온저항 ${fmtR(cr)} (조금 높음)`); }
+      else { pts += 3; diffs.push(`온저항 ${fmtR(cr)} (높음)`); }
+    } else pts += 10;
+  }
+  max += 20;
+  const oi = amps(orig["전류"]), ci = amps(cand["전류"]);
+  if (oi && ci) {
+    if (ci >= oi * 0.9) { pts += 20; if (ci > oi * 1.1) diffs.push(`전류 ${ci}A (더 큼)`); }
+    else if (ci >= oi * 0.7) { pts += 10; diffs.push(`전류 ${ci}A (조금 작음)`); }
+    else diffs.push(`전류 ${ci}A (작음)`);
+  } else pts += 8;
+  max += 20;
+  const op = normPkg(orig["패키지"]), cp = normPkg(cand["패키지"]);
+  if (op && cp) {
+    if (op === cp || op.startsWith(cp) || cp.startsWith(op)) pts += 20;
+    else diffs.push(`패키지 ${cand["패키지"]} (다름)`);
+  } else pts += 8;
+  return { score: Math.round(pts / max * 100), diffs };
+}
+
+const grade = (s) => s >= 85 ? ["거의 동등", 1] : s >= 65 ? ["비슷함 · 확인 필요", 2] : ["참고용", 3];
+
+async function findAlternatives(env, ctx, body) {
+  const { krw, cny } = await getRates();
+  const qty = Math.max(1, parseInt(body.qty, 10) || 1);
+  const orig = mergeSpec(body.spec || {}, specFromText(body.desc));
+  const fam = family(body.desc, orig);
+  const q = queries(fam, orig, body.desc);
+  const cache = caches.default;
+  const key = new Request("https://chipradar.cache/alt/" + encodeURIComponent(`${fam}|${q.dk}|${q.mouser}`));
+  let pool = null, errors = [];
+  if (!body.fresh) { const hit = await cache.match(key); if (hit) pool = await hit.json(); }
+  if (!pool) {
+    const jobs = [];
+    if (env.DIGIKEY_CLIENT_ID) jobs.push(["DigiKey", async () => {
+      const res = await digikeyKeyword(env, q.dk, 50);
+      return parseDigiKeyProducts([...(res.ExactMatches || []), ...(res.Products || [])]);
+    }]);
+    if (env.MOUSER_KEY) jobs.push(["Mouser", () => mouserKeyword(env, q.mouser, krw)]);
+    if (env.TME_TOKEN && env.TME_SECRET && fam !== "other" && fam !== "mosfet") jobs.push(["TME", () => tmeAlternatives(env, fam, orig, krw)]);
+    const found = await Promise.all(jobs.map(async ([name, fn]) => {
+      try { return await fn(); } catch (e) { errors.push(`${name}: ${e.message}`); return []; }
+    }));
+    pool = found.flat();
+    shareSpecs(pool);
+    if (!errors.length) ctx.waitUntil(cache.put(key, new Response(JSON.stringify(pool), {
+      headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${CACHE_SECONDS}` } })));
+  }
+  const origMpn = normMpn(body.mpn), partMpn = normMpn(body.part);
+  const out = [];
+  for (const o of pool) {
+    const m = normMpn(o.mpn);
+    if (!m || m === origMpn || m === partMpn) continue;
+    if (family(o.desc, o.spec) !== fam && fam !== "other") continue;
+    const sc = score(orig, o.spec || {}, fam);
+    if (!sc || sc.score < 50) continue;
+    o.order_qty = Math.max(qty, o.moq || 1);
+    o.unit = unitPrice(o.breaks, o.order_qty);
+    if (!o.unit) continue;
+    const [g, level] = grade(sc.score);
+    out.push({
+      site: o.site, safety: (SAFETY[o.auth] || [o.auth])[0], level: (SAFETY[o.auth] || [0, 3])[1],
+      mfr: o.mfr, mpn: o.mpn, china: isChina(o.mfr), desc: o.desc, pkg: shortPkg(o.pkg),
+      stock: o.stock, moq: o.moq || 1, order_qty: o.order_qty,
+      unit_krw: Math.round(o.unit * krw), total_krw: Math.round(o.unit * krw * o.order_qty),
+      unit_usd: Math.round(o.unit * 10000) / 10000, unit_cny: Math.round(o.unit * cny * 100) / 100,
+      lead: o.lead || "", spec: o.spec || {}, status: o.status || "", url: o.url || "", datasheet: o.datasheet || "",
+      score: sc.score, grade: g, grade_level: level, diffs: sc.diffs,
+    });
+  }
+  // 같은 부품번호는 가장 싼 것 하나만 (사이트·포장 여러 개일 때)
+  const bestBy = {};
+  for (const c of out) {
+    const k = normMpn(c.mpn), cur = bestBy[k];
+    const better = !cur || (c.stock >= qty) > (cur.stock >= qty) || ((c.stock >= qty) === (cur.stock >= qty) && c.unit_krw < cur.unit_krw);
+    if (better) bestBy[k] = c;
+  }
+  const list = Object.values(bestBy)
+    .sort((a, b) => (a.grade_level - b.grade_level) || ((b.stock >= qty) - (a.stock >= qty)) || (a.unit_krw - b.unit_krw))
+    .slice(0, 12);
+  return { family: fam, family_ko: FAMILY_KO[fam], query: q, orig, candidates: list, errors,
+           note: (env.TME_TOKEN ? "Mouser·Digi-Key·TME 에서 찾았어요." : "지금은 Mouser·Digi-Key 에서만 찾아요. TME 키를 넣으면 중국 제품(BASiC 등)이 더 나와요.") + " LCSC 는 키가 오면 붙여요." };
+}
+
 // ---------------------------------------------------------------- 요청 처리
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" },
@@ -337,6 +624,12 @@ export default {
           }
         }));
         return json({ krw, cny, results });
+      }
+      if (url.pathname === "/api/alternatives" && request.method === "POST") {
+        if (!sources(env).length) return json({ error: "API 키가 없어요." }, 500);
+        const data = await request.json().catch(() => ({}));
+        if (!data.part && !data.desc) return json({ error: "원래 부품 정보가 없어요." }, 400);
+        return json(await findAlternatives(env, ctx, data));
       }
       if (url.pathname.startsWith("/api/")) return json({ error: "없는 주소" }, 404);
       if (url.pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n");

@@ -79,6 +79,16 @@
   #qr { display: grid; place-items: center; margin: 14px 0; min-height: 220px; }
   .url { word-break: break-all; font-size: 13px; background: #f4f6fa; padding: 8px; border-radius: 6px; }
   #cards { display: none; }
+  .alt { margin-top: 14px; padding-top: 12px; border-top: 2px dashed #cfd8e6; }
+  .althead { margin-bottom: 8px; }
+  .altbtn { background: #fff7e6; color: #8a4b00; border: 1px solid #f0c36d; padding: 8px 14px; }
+  .altbtn:hover { background: #ffefcc; }
+  .alt table th { background: #7a5a1c; }
+  .g1 { background: var(--g-bg); color: var(--g-ink); }
+  .g2 { background: var(--y-bg); color: var(--y-ink); }
+  .g3 { background: #e9ecf2; color: #4a5368; }
+  .cn { display: inline-block; background: #ffe3e3; color: #b3261e; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
+  .save { color: #1e6b34; font-weight: 800; }
   .pc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 10px; }
   .pc .h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .pc .h b { font-size: 16px; word-break: break-all; }
@@ -170,6 +180,7 @@ async function api(url, opt) {
 }
 let PUBLIC_URL = "";
 let BATCH = 50;
+const ALT = {};  // 결과 번호 -> 대체품 결과 ("loading" / {error} / 응답)
 let DATA = null;        // 마지막 검색 결과
 let ITEMS = [];         // 마지막 검색 목록
 const OPEN = new Set(); // 펼친 부품
@@ -247,6 +258,7 @@ async function search() {
     }
     await Promise.all([worker(), worker()]);
     DATA = { krw, cny, results: all }; ITEMS = items; OPEN.clear();
+    for (const k in ALT) delete ALT[k];
     if (items.length === 1) OPEN.add(0);
     render();
     const sec = ((Date.now() - t0) / 1000).toFixed(1);
@@ -290,7 +302,7 @@ function render() {
       <td class="c">${b ? link(b.url, "보기") : ""}${b && b.datasheet ? " · " + link(b.datasheet, "PDF") : ""}</td>
       <td class="c"><button class="toggle" data-i="${i}">${open ? "접기 ▲" : `상세 ${r.offers.length}건 ▼`}</button></td>
     </tr>`;
-    if (open) html += `<tr class="detail"><td colspan="12">${detail(r)}</td></tr>`;
+    if (open) html += `<tr class="detail"><td colspan="12">${detail(r, i)}</td></tr>`;
   });
   if (DATA.results.length > 1)
     html += `<tr class="total"><td>합계 (${DATA.results.length}개)</td><td></td><td></td><td></td><td></td><td class="n">${won(tBest)}</td><td></td><td></td><td class="n">${won(tSafe)}</td><td colspan="3"></td></tr>`;
@@ -325,17 +337,18 @@ function cards() {
         ${o.status ? `<div class="warn">${esc(o.status)}</div>` : ""}
         <div class="line links">${link(o.url, "사이트에서 보기")}${link(o.datasheet, "PDF")}</div></div>`;
     }).join("");
+    if (open) h += altBlock(r, i, true);
     h += `</div>`;
   });
   if (DATA.results.length > 1) h += `<div class="pc"><div class="h"><b>합계 (${DATA.results.length}개)</b><b>${won(tBest)}</b></div></div>`;
   return h;
 }
 
-function detail(r) {
+function detail(r, i) {
   const rows = r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o));
   const warnbar = Object.keys(r.warnings || {}).length
     ? `<div class="warnbar">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + " — " + v.map(esc).join(", ")).join(" / ")} → 대체품 검토 권장</div>` : "";
-  if (!rows.length) return warnbar + `<div class="muted">조건에 맞는 결과가 없어요. (위 필터를 확인하세요)</div>`;
+  if (!rows.length) return warnbar + `<div class="muted">조건에 맞는 결과가 없어요. (위 필터를 확인하세요)</div>` + altBlock(r, i, false);
   return warnbar + `<table><thead><tr>
     <th>안전도</th><th>사이트</th><th>제조사</th><th>부품번호</th><th>제품 페이지</th><th>데이터시트</th><th>포장</th>
     <th>재고</th><th>MOQ</th><th>단가 (₩)</th><th>합계 (₩)</th><th>$ / ¥</th><th>납기</th><th>사양</th><th>경고</th>
@@ -356,7 +369,66 @@ function detail(r) {
       <td class="spec">${esc(spec)}</td>
       <td class="warn">${esc(o.status)}</td>
     </tr>`;
-  }).join("") + `</tbody></table><div class="hint">단가에 마우스를 올리면 수량별 가격이 보여요. 파란 줄이 최저가(재고 있음)예요.</div>`;
+  }).join("") + `</tbody></table><div class="hint">단가에 마우스를 올리면 수량별 가격이 보여요. 파란 줄이 최저가(재고 있음)예요.</div>` + altBlock(r, i, false);
+}
+
+// ---------------------------------------------------------------- 대체품 (6단계)
+function refOffer(r) {
+  const withSpec = r.offers.filter(o => Object.keys(o.spec || {}).length);
+  return r.offers.find(o => o.site === "Digi-Key" && Object.keys(o.spec || {}).length) || withSpec[0] || r.offers[0] || null;
+}
+function refPrice(r) {
+  const s = r.best_safe != null ? r.offers[r.best_safe] : r.best != null ? r.offers[r.best] : null;
+  if (s) return s.unit_krw;
+  const ps = r.offers.map(o => o.unit_krw).filter(Boolean);
+  return ps.length ? Math.min(...ps) : null;
+}
+async function loadAlt(i, fresh) {
+  const r = DATA.results[i], ref = refOffer(r);
+  ALT[i] = "loading"; render();
+  try {
+    const res = await api("/api/alternatives", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ part: r.part, qty: r.qty, mpn: ref ? ref.mpn : r.part, desc: ref ? ref.desc : r.part, spec: ref ? ref.spec : {}, fresh: !!fresh }) });
+    const j = await res.json();
+    if (!res.ok) throw new Error(j.error || res.status);
+    ALT[i] = j;
+  } catch (e) { ALT[i] = { error: e.message }; }
+  render();
+}
+function altBlock(r, i, mobile) {
+  if (!r.offers.length && !r.error) return "";
+  const a = ALT[i];
+  const btn = `<button class="altbtn" data-alt="${i}">🔄 대체품 찾기 <span class="small">(사양 비슷한 제품 · 중국 브랜드 표시)</span></button>`;
+  if (!a) return `<div class="alt">${btn}</div>`;
+  if (a === "loading") return `<div class="alt"><div class="muted">대체품 찾는 중… (사양으로 여러 사이트 검색)</div></div>`;
+  if (a.error) return `<div class="alt"><div class="err">대체품 찾기 실패: ${esc(a.error)}</div>${btn}</div>`;
+  const base = refPrice(r);
+  const o = a.orig || {};
+  const head = `<div class="althead"><b>대체품 후보</b> <span class="muted">${esc(a.family_ko)} · 기준 사양: ${esc(["전압","전류","온저항","패키지"].map(k => o[k]).filter(Boolean).join(" · ") || "사양 정보 없음")}${base ? " · 기준 단가 " + won(base) : ""}</span></div>`;
+  const note = `<div class="hint">${esc(a.note)} 대체품은 데이터시트와 신뢰성 자료로 꼭 확인한 다음 제안하세요.${(a.errors || []).length ? " (일부 사이트 응답 실패: " + esc(a.errors.join(", ")) + ")" : ""}</div>`;
+  if (!a.candidates.length) return `<div class="alt">${head}<div class="muted">사양이 맞는 대체품을 찾지 못했어요.</div>${note}</div>`;
+  const save = (c) => base && c.unit_krw ? Math.round((1 - c.unit_krw / base) * 100) : null;
+  const saveTxt = (c) => { const v = save(c); return v === null ? "" : v > 0 ? `<span class="save">${v}% 싸요</span>` : v < 0 ? `<span class="muted">${-v}% 비싸요</span>` : `<span class="muted">같음</span>`; };
+  if (mobile) return `<div class="alt">${head}` + a.candidates.map(c => `<div class="off">
+      <div class="r1"><span><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span> ${c.china ? '<span class="cn">중국</span>' : ""}</span><b>${won(c.unit_krw)}</b></div>
+      <div class="line"><b>${esc(c.mfr)}</b><span>${esc(c.mpn)}</span>${saveTxt(c)}</div>
+      <div class="line"><span>${esc(c.site)}</span><span>재고 ${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</span><span>합계 ${won(c.total_krw)}</span></div>
+      <div class="line spec">${esc(["전압","전류","온저항","패키지"].map(k => c.spec[k]).filter(Boolean).join(" · "))}</div>
+      ${c.diffs.length ? `<div class="line">${c.diffs.map(esc).join(" · ")}</div>` : ""}
+      ${c.status ? `<div class="warn">${esc(c.status)}</div>` : ""}
+      <div class="line links">${link(c.url, "사이트에서 보기")}${link(c.datasheet, "PDF")}</div></div>`).join("") + note + `</div>`;
+  return `<div class="alt">${head}<table><thead><tr>
+    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지</th><th>데이터시트</th><th>재고</th><th>단가 (₩)</th><th>원래보다</th><th>합계 (₩)</th><th>사양</th><th>다른 점</th><th>경고</th>
+  </tr></thead><tbody>` + a.candidates.map(c => `<tr>
+      <td class="c"><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span></td>
+      <td>${esc(c.mfr)} ${c.china ? '<span class="cn">중국</span>' : ""}</td>
+      <td title="${esc(c.desc)}">${esc(c.mpn)}</td><td>${esc(c.site)}</td>
+      <td class="c">${link(c.url, "보기")}</td><td class="c">${link(c.datasheet, "PDF")}</td>
+      <td class="n">${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</td>
+      <td class="n krw">${won(c.unit_krw)}</td><td class="c">${saveTxt(c)}</td><td class="n">${won(c.total_krw)}</td>
+      <td class="spec">${esc(["전압","전류","온저항","패키지"].map(k => c.spec[k]).filter(Boolean).join(" · "))}</td>
+      <td class="small">${c.diffs.map(esc).join("<br>")}</td><td class="warn">${esc(c.status)}</td></tr>`).join("") +
+    `</tbody></table>${note}</div>`;
 }
 
 // ---------------------------------------------------------------- 엑셀 (브라우저에서 직접 만듦, 설치 없음)
@@ -543,12 +615,32 @@ const XL = (() => {
         [Math.round(d * 10000) / 10000, S.USD], [Math.round(d * cny * 100) / 100, S.CNY]]);
     }
     const sh3 = sheet(rows3, [20, 10, 20, 10, 10, 12, 11, 11], { freeze: 3 });
+    // 대체품 (찾아 본 부품만)
+    const rows4 = [[["대체품 후보 (사양 비슷한 제품, 데이터시트·신뢰성 자료로 꼭 확인)", S.TITLE]], [],
+      ["검색 부품", "요청 수량", "유사도", "점수", "브랜드", "중국", "부품번호", "사이트", "제품 페이지", "데이터시트", "재고", "단가 (₩)", "합계 (₩)", "단가 ($)", "원래보다", "전압", "전류", "온저항", "패키지", "다른 점", "경고"].map(h => [h, S.HEAD])];
+    results.forEach((r, i) => {
+      const a = (typeof ALT !== "undefined") ? ALT[i] : null;
+      if (!a || !a.candidates) return;
+      const base = refPrice(r);
+      for (const c of a.candidates) {
+        const sp = c.spec || {}, sv = base ? Math.round((1 - c.unit_krw / base) * 100) : null;
+        rows4.push([[r.part, S.BCELL], [r.qty, S.INT], [c.grade, LV[c.grade_level] || S.CELL], [c.score, S.INT], [c.mfr, S.CELL],
+          [c.china ? "중국" : "", c.china ? S.R : S.CELL], [c.mpn, S.CELL], [c.site, S.CELL],
+          [link(c.url, "보기"), S.LINK], [link(c.datasheet, "PDF 보기"), S.LINK], [c.stock || "없음", S.INT],
+          [c.unit_krw, S.INT], [c.total_krw, S.INT], [c.unit_usd, S.USD],
+          [sv === null ? "" : sv > 0 ? `${sv}% 싸요` : sv < 0 ? `${-sv}% 비싸요` : "같음", S.CELL],
+          [sp["전압"] || "", S.CELL], [sp["전류"] || "", S.CELL], [sp["온저항"] || "", S.CELL], [sp["패키지"] || "", S.CELL],
+          [(c.diffs || []).join(", "), S.CELL], [c.status || "", S.WARN]]);
+      }
+    });
+    const sheets = [["요약", sh1], ["전체 비교", sh2], ["수량별 가격", sh3]];
+    if (rows4.length > 3) sheets.push(["대체품", sheet(rows4, [18, 9, 16, 7, 22, 7, 22, 10, 9, 10, 9, 11, 13, 10, 11, 9, 10, 10, 12, 34, 22], { freeze: 3 })]);
     const names = `<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'요약'!$A$4:$${col(head1.length)}$${n1}</definedName>` +
       `<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">'전체 비교'!$A$2:$${col(head2.length)}$${n2}</definedName></definedNames>`;
     const first = (results[0] ? results[0].part : "검색").replace(/[\\/:*?"<>|\s]+/g, "_");
     const tag = results.length === 1 ? first : `${first}_외${results.length - 1}개`;
     const fname = `칩레이더_${tag}_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.xlsx`;
-    return { blob: workbook([["요약", sh1], ["전체 비교", sh2], ["수량별 가격", sh3]], names), name: fname };
+    return { blob: workbook(sheets, names), name: fname };
   }
   return { build };
 })();
@@ -572,6 +664,10 @@ $("go").onclick = search;
 $("xls").onclick = downloadExcel;
 $("input").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) search(); });
 $("onlyStock").onchange = $("onlySafe").onchange = render;
+document.addEventListener("click", e => {
+  const b = e.target.closest("button.altbtn"); if (!b) return;
+  loadAlt(+b.dataset.alt, $("fresh").checked);
+});
 $("cards").addEventListener("click", e => {
   const b = e.target.closest("button.toggle"); if (!b) return;
   const i = +b.dataset.i; OPEN.has(i) ? OPEN.delete(i) : OPEN.add(i); render();
