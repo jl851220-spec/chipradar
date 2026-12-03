@@ -194,6 +194,7 @@ let PUBLIC_URL = "";
 let BATCH = 50;
 const ALT = {};
 let MY = {};      // 나만의 대체품 목록 { 원래부품(대문자): [ {alt_mpn, alt_mfr, ...}, ... ] }
+const SPEC_KEYS = ["전압", "전류", "온저항", "용량", "전력", "패키지"];
 const nk = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");  // 결과 번호 -> 대체품 결과 ("loading" / {error} / 응답)
 let DATA = null;        // 마지막 검색 결과
 let ITEMS = [];         // 마지막 검색 목록
@@ -345,7 +346,7 @@ function cards() {
     h += warns;
     if (r.offers.length) h += `<button class="toggle" style="margin-top:10px;width:100%" data-i="${i}">${open ? "접기 ▲" : `사이트별 ${r.offers.length}건 보기 ▼`}</button>`;
     if (open) h += r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o)).map(({ o, j }) => {
-      const spec = ["전압", "전류", "온저항", "패키지"].map(k => o.spec[k]).filter(Boolean).join(" · ");
+      const spec = SPEC_KEYS.map(k => o.spec[k]).filter(Boolean).join(" · ");
       return `<div class="off ${j === r.best ? "best" : ""}">
         <div class="r1"><span><span class="badge lv${o.level}">${esc(o.safety)}</span> <b>${esc(o.site)}</b></span><b>${won(o.unit_krw)}</b></div>
         <div class="line"><span>${esc(o.mpn)}</span><span>재고 ${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</span><span>MOQ ${num(o.moq)}</span>${o.lead ? `<span>납기 ${esc(o.lead)}</span>` : ""}<span>합계 ${won(o.total_krw)}</span></div>
@@ -369,7 +370,7 @@ function detail(r, i) {
     <th>안전도</th><th>사이트</th><th>제조사</th><th>부품번호</th><th>제품 페이지</th><th>데이터시트</th><th>포장</th>
     <th>재고</th><th>MOQ</th><th>단가 (₩)</th><th>합계 (₩)</th><th>$ / ¥</th><th>납기</th><th>사양</th><th>경고</th>
   </tr></thead><tbody>` + rows.map(({ o, j }) => {
-    const spec = ["전압", "전류", "온저항", "패키지"].map(k => o.spec[k]).filter(Boolean).join(" · ");
+    const spec = SPEC_KEYS.map(k => o.spec[k]).filter(Boolean).join(" · ");
     const tip = o.breaks.map(([q, p]) => `${q.toLocaleString()}개 이상: ₩${p.toLocaleString()}`).join("\n");
     return `<tr class="${j === r.best ? "best" : ""}">
       <td class="c"><span class="badge lv${o.level}">${esc(o.safety)}</span></td>
@@ -430,7 +431,7 @@ function myRows(entries, origLabel, withOrig) {
   return entries.map(e => `<tr>
     ${withOrig ? `<td><b>${esc(origLabel)}</b></td>` : ""}
     <td><b>${esc(e.alt_mpn)}</b></td><td>${esc(e.alt_mfr)} ${e.china ? '<span class="cn">중국</span>' : ""}</td><td>${esc(e.site)}</td>
-    <td class="spec">${esc(["전압","전류","온저항","패키지"].map(x => (e.spec || {})[x]).filter(Boolean).join(" · "))}</td>
+    <td class="spec">${esc(SPEC_KEYS.map(x => (e.spec || {})[x]).filter(Boolean).join(" · "))}</td>
     <td class="n">${e.unit_krw ? won(e.unit_krw) : "-"}</td><td class="c">${e.score ?? "-"}</td>
     <td><input class="mynote" data-orig="${esc(origLabel)}" data-alt="${esc(e.alt_mpn)}" value="${esc(e.note || "")}" placeholder="메모 (확인 내용)"></td>
     <td class="small">${esc(e.saved_at || "")}</td>
@@ -476,7 +477,7 @@ function altBlock(r, i, mobile) {
   if (a.error) return `<div class="alt"><div class="err">대체품 찾기 실패: ${esc(a.error)}</div>${btn}</div>`;
   const base = refPrice(r);
   const o = a.orig || {};
-  const head = `<div class="althead"><b>대체품 후보</b> <span class="muted">${esc(a.family_ko)} · 기준 사양: ${esc(["전압","전류","온저항","패키지"].map(k => o[k]).filter(Boolean).join(" · ") || "사양 정보 없음")}${base ? " · 기준 단가 " + won(base) : ""}</span></div>`;
+  const head = `<div class="althead"><b>대체품 후보</b> <span class="muted">${esc(a.family_ko)} · 기준 사양: ${esc(SPEC_KEYS.map(k => o[k]).filter(Boolean).join(" · ") || "사양 정보 없음")}${base ? " · 기준 단가 " + won(base) : ""}</span></div>`;
   const note = `<div class="hint">${esc(a.note)} 대체품은 데이터시트와 신뢰성 자료로 꼭 확인한 다음 제안하세요.${(a.errors || []).length ? " (일부 사이트 응답 실패: " + esc(a.errors.join(", ")) + ")" : ""}</div>`;
   if (!a.candidates.length) return `<div class="alt">${head}<div class="muted">사양이 맞는 대체품을 찾지 못했어요.</div>${note}</div>`;
   const save = (c) => base && c.unit_krw ? Math.round((1 - c.unit_krw / base) * 100) : null;
@@ -485,7 +486,7 @@ function altBlock(r, i, mobile) {
       <div class="r1"><span><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span> ${c.china ? '<span class="cn">중국</span>' : ""}</span><b>${won(c.unit_krw)}</b></div>
       <div class="line"><b>${esc(c.mfr)}</b><span>${esc(c.mpn)}</span>${saveTxt(c)}</div>
       <div class="line"><span>${esc(c.site)}</span><span>재고 ${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</span><span>합계 ${won(c.total_krw)}</span></div>
-      <div class="line spec">${esc(["전압","전류","온저항","패키지"].map(k => c.spec[k]).filter(Boolean).join(" · "))}</div>
+      <div class="line spec">${esc(SPEC_KEYS.map(k => c.spec[k]).filter(Boolean).join(" · "))}</div>
       ${c.diffs.length ? `<div class="line">${c.diffs.map(esc).join(" · ")}</div>` : ""}
       ${c.status ? `<div class="warn">${esc(c.status)}</div>` : ""}
       <div class="line links">${link(c.url, "사이트에서 보기")}${link(c.datasheet, "PDF")} ${starBtn(r, i, a.candidates.indexOf(c))}</div></div>`).join("") + note + `</div>`;
@@ -498,7 +499,7 @@ function altBlock(r, i, mobile) {
       <td class="c">${link(c.url, "보기")}</td><td class="c">${link(c.datasheet, "PDF")}</td>
       <td class="n">${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</td>
       <td class="n krw">${won(c.unit_krw)}</td><td class="c">${saveTxt(c)}</td><td class="n">${won(c.total_krw)}</td>
-      <td class="spec">${esc(["전압","전류","온저항","패키지"].map(k => c.spec[k]).filter(Boolean).join(" · "))}</td>
+      <td class="spec">${esc(SPEC_KEYS.map(k => c.spec[k]).filter(Boolean).join(" · "))}</td>
       <td class="small">${c.diffs.map(esc).join("<br>")}</td><td class="warn">${esc(c.status)}</td><td class="c">${starBtn(r, i, k)}</td></tr>`).join("") +
     `</tbody></table>${note}</div>`;
 }

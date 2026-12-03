@@ -77,6 +77,9 @@ const PARAM_MAP = [
   ["drain-source voltage", "전압"], ["max. reverse voltage", "전압"], ["collector-emitter voltage", "전압"],
   ["drain current", "전류"], ["load current", "전류"], ["forward current", "전류"], ["collector current", "전류"],
   ["on-state resistance", "온저항"], ["drain-source on-resistance", "온저항"], ["case", "패키지"],
+  ["capacitance", "용량"], ["memory size", "용량"], ["memory capacity", "용량"],
+  ["voltage rating - ac", "전압"], ["voltage rating - dc", "전압"], ["rated voltage", "전압"], ["operating voltage", "전압"],
+  ["power (watts)", "전력"], ["output power", "전력"],
 ];
 
 function specFromParams(params) {
@@ -102,6 +105,11 @@ function specFromText(text) {
   if (m) spec["전류"] = m[0].replace(/\s/g, "");
   m = t.match(/(\d+(?:\.\d+)?)\s*(m|milli)?\s*(ohm|Ω)/i);
   if (m) spec["온저항"] = m[1] + (m[2] ? "mΩ" : "Ω");
+  m = t.match(/(\d+(?:\.\d+)?)\s*(µF|uF|nF|pF|μF)/i);
+  if (m) spec["용량"] = m[1] + m[2].replace(/u|μ/i, "µ");
+  else { m = t.match(/(\d+(?:\.\d+)?)\s*(Gbit|Mbit|Gb|Mb)\b/i); if (m) spec["용량"] = m[1] + m[2]; }
+  m = t.match(/(\d+(?:\.\d+)?)\s*W\b/);
+  if (m) spec["전력"] = m[0].replace(/\s/g, "");
   m = t.match(/\b(TO-?\d{2,3}[\w-]*|D2PAK[\w-]*|DPAK|SOT-?\d+[\w-]*|SOIC-?\d*|QFN-?\d*|DFN[\w-]*|TOLL|HU3PAK|SMD|SOD-?\d+)\b/i);
   if (m) spec["패키지"] = m[0].toUpperCase();
   return spec;
@@ -355,7 +363,7 @@ async function searchTME(env, part, krw) {
 async function tmeAlternatives(env, fam, orig, krw) {
   const phrases = { sic_mosfet: ["SiC MOSFET", "N-MOSFET SiC", "SiC"], sic_diode: ["SiC Schottky", "Schottky SiC"],
     gan: ["GaN transistor", "GaN"], igbt: ["IGBT"], gate_driver: ["gate driver", "isolated driver"],
-    current_sensor: ["current sensor"], isolated_dcdc: ["Converter: DC/DC", "DC/DC converter"],
+    current_sensor: ["current sensor"], dcdc: ["Converter: DC/DC", "DC/DC converter"],
     film_cap: ["Capacitor: polypropylene", "film capacitor"], dram: ["DRAM memory", "DRAM"] }[fam] || [];
   const country = tmeCountry(env);
   let products = [];
@@ -495,6 +503,17 @@ function ohms(t) {
   m = s.match(/(\d+(?:\.\d+)?)\s*(Ω|ohm)/i);
   return m ? parseFloat(m[1]) : null;
 }
+// 용량을 공통 단위로: 커패시터는 pF, 메모리는 Mbit
+function capacity(t) {
+  const s = String(t || "").replace(/,/g, "");
+  let m = s.match(/(\d+(?:\.\d+)?)\s*(µF|uF|μF|nF|pF)/i);
+  if (m) { const v = parseFloat(m[1]), u = m[2].toLowerCase(); return { kind: "F", v: v * (u === "pf" ? 1 : u === "nf" ? 1e3 : 1e6) }; }
+  m = s.match(/(\d+(?:\.\d+)?)\s*(G|M)(bit|b)\b/i);
+  if (m) return { kind: "bit", v: parseFloat(m[1]) * (m[2].toUpperCase() === "G" ? 1024 : 1) };
+  return null;
+}
+const watts = (t) => num(t, /(\d+(?:\.\d+)?)\s*W\b/);
+const leafCat = (c) => String(c || "").split("|")[0].split("/").map(x => x.trim()).filter(x => x && !/\(.*\)$/.test(x)).pop() || "";
 const normPkg = (p) => String(p || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^TO247(\d)L?$/, "TO247$1");
 const normMpn = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const fmtR = (r) => r === null ? "" : r < 1 ? `${Math.round(r * 1000)}mΩ` : `${r}Ω`;
@@ -508,7 +527,7 @@ function family(desc, spec) {
   if (/igbt/.test(d)) return "igbt";
   if (/gate dr|gate dvr|gt dvr|gate driver|gate drvr|gate drivers|게이트 드라이버/.test(d)) return "gate_driver";
   if (/current sensor|current transducer|전류 센서/.test(d)) return "current_sensor";
-  if (/(dc[\s/-]?dc|dc\/dc|converter|컨버터)/.test(d) && /isolat|\biso|절연/.test(d)) return "isolated_dcdc";
+  if (/dc[\s/-]?dc|dc\/dc|dc dc convert/.test(d) && /convert|module|컨버터/.test(d)) return "dcdc";
   if (/film|polypropylene|\bmkp\b|필름/.test(d) && /cap|커패시터|콘덴서/.test(d)) return "film_cap";
   if (/\bdram\b|\bddr\d|sdram|lpddr/.test(d)) return "dram";
   if (/mosfet|fet/.test(d)) return "mosfet";
@@ -516,7 +535,7 @@ function family(desc, spec) {
 }
 
 const FAMILY_KO = { sic_mosfet: "SiC MOSFET", sic_diode: "SiC 쇼트키 다이오드", gan: "GaN 트랜지스터", igbt: "IGBT",
-  gate_driver: "게이트 드라이버", mosfet: "MOSFET", current_sensor: "전류 센서", isolated_dcdc: "절연형 DC-DC 모듈",
+  gate_driver: "게이트 드라이버", mosfet: "MOSFET", current_sensor: "전류 센서", dcdc: "DC-DC 컨버터 모듈",
   film_cap: "필름 커패시터", dram: "DRAM 메모리", other: "기타" };
 
 function queries(fam, spec, desc) {
@@ -530,11 +549,17 @@ function queries(fam, spec, desc) {
     case "igbt": return { dk: `IGBT ${vplain}`.trim(), mouser: `IGBT ${vplain}`.trim() };
     case "gate_driver": return { dk: "ISOLATED GATE DRIVER 2CH", mouser: "isolated gate driver dual channel" };
     case "current_sensor": return { dk: "CURRENT SENSOR HALL EFFECT", mouser: "hall effect current sensor" };
-    case "isolated_dcdc": return { dk: "DC DC CONVERTER ISOLATED", mouser: "isolated DC/DC converter" };
+    case "dcdc": return { dk: `DC DC CONVERTER ${spec["전력"] || ""}`.trim(), mouser: `isolated DC/DC converter ${spec["전력"] || ""}`.trim() };
     case "film_cap": return { dk: `CAP FILM ${vplain}`.trim(), mouser: `film capacitor ${vplain}`.trim() };
-    case "dram": return { dk: "IC DRAM", mouser: "DRAM" };
+    case "dram": {
+      const gen = (String(desc).match(/ddr\d|lpddr\d/i) || [""])[0].toUpperCase();
+      const cap = spec["용량"] || "";
+      return { dk: `IC DRAM ${cap} ${gen}`.replace(/\s+/g, " ").trim(), mouser: `DRAM ${gen} ${cap}`.replace(/\s+/g, " ").trim() };
+    }
+    case "mosfet": return { dk: `MOSFET N-CH ${vplain}`.trim(), mouser: `MOSFET N-Channel ${vplain}`.trim() };
     default: {
-      const words = String(desc || "").split(/\s+/).filter(w => !/\d/.test(w)).slice(0, 4).join(" ");
+      const first = String(desc || "").split("|")[0];
+      const words = first.split(/\s+/).filter(w => w && !/\d/.test(w) && !/[|/]/.test(w)).slice(0, 4).join(" ");
       return { dk: (words + " " + vplain).trim(), mouser: (words + " " + vs).trim() };
     }
   }
@@ -573,6 +598,22 @@ function score(orig, cand, fam) {
       else diffs.push(`전류 ${ci}A (작음)`);
     } else pts += 8;
   }
+  const oc = capacity(orig["용량"]), cc = capacity(cand["용량"]);
+  if (oc) {
+    max += 30;
+    if (cc && cc.kind === oc.kind) {
+      if (Math.abs(cc.v - oc.v) > oc.v * 0.1) return null;    // 용량이 다르면 대체 불가
+      pts += 30;
+    } else { pts += 6; diffs.push("용량 정보 없음"); }
+  }
+  const ow = watts(orig["전력"]), cw = watts(cand["전력"]);
+  if (ow) {
+    max += 20;
+    if (cw) {
+      if (cw >= ow * 0.9) { pts += 20; if (cw > ow * 1.2) diffs.push(`전력 ${cw}W (더 큼)`); }
+      else { pts += 4; diffs.push(`전력 ${cw}W (작음)`); }
+    } else pts += 8;
+  }
   const op = normPkg(orig["패키지"]), cp = normPkg(cand["패키지"]);
   if (op) {
     max += 20;
@@ -592,7 +633,7 @@ async function findAlternatives(env, ctx, body) {
   const qty = Math.max(1, parseInt(body.qty, 10) || 1);
   const orig = mergeSpec(body.spec || {}, specFromText(body.desc));
   const fam = family(`${body.desc || ""} ${body.cat || ""}`, orig);
-  const q = queries(fam, orig, body.desc);
+  const q = queries(fam, orig, `${body.desc || ""} ${body.cat || ""}`);
   const cache = caches.default;
   const key = new Request("https://chipradar.cache/alt/" + encodeURIComponent(`${fam}|${q.dk}|${q.mouser}`));
   let pool = null, errors = [];
@@ -614,6 +655,7 @@ async function findAlternatives(env, ctx, body) {
       headers: { "Content-Type": "application/json", "Cache-Control": `max-age=${CACHE_SECONDS}` } })));
   }
   const origMpn = normMpn(body.mpn), partMpn = normMpn(body.part);
+  const origLeaf = leafCat(body.cat);
   const out = [];
   for (const o of pool) {
     const m = normMpn(o.mpn);
@@ -623,6 +665,11 @@ async function findAlternatives(env, ctx, body) {
     const looseOk = (fam === "sic_diode" && /diode|rectifier|schottky/i.test(`${o.desc} ${o.cat}`)) ||
                     (fam === "sic_mosfet" && /fet|mosfet/i.test(`${o.desc} ${o.cat}`) && !/igbt/i.test(o.desc));
     if (cf !== fam && fam !== "other" && !looseOk) continue;
+    // 기타·메모리·커패시터·DC-DC 는 같은 세부 카테고리 안에서만 (예: SDRAM - DDR4 끼리, Film Capacitors 끼리)
+    if (["other", "dram", "film_cap", "dcdc", "current_sensor"].includes(fam) && origLeaf) {
+      if (!o.cat) { if (fam === "other") continue; }
+      else if (leafCat(o.cat) !== origLeaf) continue;
+    }
     const sc = score(orig, o.spec || {}, fam);
     if (!sc || sc.score < 50) continue;
     o.order_qty = Math.max(qty, o.moq || 1);
