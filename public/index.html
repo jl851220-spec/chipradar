@@ -4,135 +4,189 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>칩 레이더 · AI코어 부품 검색</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
+  /* 칩 레이더 화면 — 부품 카탈로그처럼 차분하게. 강조는 '최저가' 한 곳(PCB 그린에서 딴 청록)에만 */
   :root {
-    --navy: #1f3864; --navy-2: #2c4a7e; --ink: #1d2433; --sub: #5b6475; --line: #e3e7ee;
-    --bg: #f4f6fa; --card: #fff; --blue: #0563c1; --best: #ddebf7;
-    --g-bg: #c6efce; --g-ink: #1e6b34; --y-bg: #ffeb9c; --y-ink: #7a5b00; --r-bg: #ffc7ce; --r-ink: #9c0006;
-    --warn: #c00000; --warn-bg: #fce4d6;
+    --ink: #172230; --sub: #5d6b78; --faint: #8a96a1;
+    --board: #f3f5f4; --surface: #ffffff; --rule: #e1e6e4; --rule-2: #eef1f0; --inset: #f8faf9;
+    --teal: #0b6e63; --teal-2: #0e8a7c; --teal-bg: #e6f2ef;
+    --amber: #a86200; --amber-bg: #fdf3e1;
+    --red: #b3261e; --red-bg: #fbe9e7;
+    --blue: #1d5fb8; --best: #eef7f4;
+    /* 예전 이름도 그대로 씀 (스크립트·엑셀 쪽 호환) */
+    --navy: var(--ink); --navy-2: var(--teal); --line: var(--rule); --bg: var(--board); --card: var(--surface);
+    --g-bg: var(--teal-bg); --g-ink: var(--teal); --y-bg: var(--amber-bg); --y-ink: var(--amber); --r-bg: var(--red-bg); --r-ink: var(--red);
+    --warn: var(--red); --warn-bg: var(--red-bg);
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
-         font-size: 14px; color: var(--ink); background: var(--bg); }
-  header { background: var(--navy); color: #fff; padding: 14px 28px; display: flex; align-items: center; gap: 18px; }
-  header h1 { margin: 0; font-size: 20px; letter-spacing: -0.3px; }
-  header h1 span { font-weight: 400; opacity: .7; font-size: 14px; margin-left: 8px; }
-  header .meta { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
-  .chip { background: rgba(255,255,255,.14); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
-  main { max-width: 1500px; margin: 0 auto; padding: 22px 28px 60px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
-  .search { display: grid; grid-template-columns: 1fr 260px; gap: 18px; }
-  textarea { width: 100%; height: 132px; resize: vertical; font: 14px/1.6 Consolas, "맑은 고딕", monospace;
-             border: 1px solid #cdd3de; border-radius: 8px; padding: 10px 12px; outline: none; }
-  textarea:focus, input[type=number]:focus { border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(44,74,126,.15); }
-  label.t { display: block; font-weight: 700; margin-bottom: 6px; }
-  .hint { color: var(--sub); font-size: 12.5px; margin-top: 6px; line-height: 1.5; }
+  body { margin: 0; font-family: "Pretendard", "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+         font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--board); -webkit-font-smoothing: antialiased; }
+  button, input, textarea { font-family: inherit; }
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+
+  /* 위쪽 막대 */
+  header { background: var(--surface); border-bottom: 1px solid var(--rule); padding: 12px 28px; display: flex; align-items: center; gap: 16px; position: sticky; top: 0; z-index: 5; }
+  header h1 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.4px; display: flex; align-items: baseline; gap: 8px; }
+  header h1 span { font-size: 13px; font-weight: 500; color: var(--faint); letter-spacing: 0; }
+  header .meta { margin-left: auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .chip { font-size: 12.5px; color: var(--sub); padding: 4px 8px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--teal-2); }
+  .chip.rate::before, .chip.plain::before { display: none; }
+  .chip.bad { color: var(--red); } .chip.bad::before { background: var(--red); }
+  .hbtn { background: none; border: 1px solid var(--rule); color: var(--ink); padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .hbtn:hover { border-color: var(--teal); color: var(--teal); }
+
+  main { max-width: 1480px; margin: 0 auto; padding: 22px 28px 60px; }
+
+  /* 검색 칸 */
+  .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; padding: 18px 20px; }
+  .search { display: grid; grid-template-columns: 1fr 250px; gap: 22px; }
+  label.t { display: block; font-weight: 700; font-size: 13.5px; margin-bottom: 7px; }
+  textarea { width: 100%; height: 120px; resize: vertical; font-size: 14.5px; line-height: 1.7; letter-spacing: 0.01em;
+             border: 1px solid var(--rule); background: var(--inset); border-radius: 10px; padding: 10px 13px; outline: none; color: var(--ink); }
+  textarea:focus, input[type=number]:focus, .mynote:focus { border-color: var(--teal); background: #fff; box-shadow: 0 0 0 3px rgba(11,110,99,.12); }
+  textarea::placeholder { color: var(--faint); }
+  .hint { color: var(--faint); font-size: 12.5px; margin-top: 7px; line-height: 1.55; }
+  .hint b { color: var(--sub); font-weight: 600; }
   .side { display: flex; flex-direction: column; gap: 10px; }
   .row { display: flex; align-items: center; gap: 8px; }
-  input[type=number] { width: 100%; padding: 8px 10px; border: 1px solid #cdd3de; border-radius: 8px; font-size: 14px; outline: none; }
-  button { font: inherit; border-radius: 8px; padding: 10px 14px; cursor: pointer; border: 1px solid transparent; font-weight: 700; }
-  .primary { background: var(--navy); color: #fff; }
-  .primary:hover { background: var(--navy-2); }
-  .excel { background: #fff; color: #1e6b34; border-color: #8cc79b; }
-  .excel:hover { background: #eef8f0; }
-  button:disabled { opacity: .45; cursor: default; }
-  .small { font-size: 12.5px; color: var(--sub); font-weight: 400; }
-  .toolbar { display: flex; align-items: center; gap: 16px; margin: 20px 2px 10px; flex-wrap: wrap; }
-  .toolbar h2 { font-size: 16px; margin: 0; }
-  .toolbar .filters { display: flex; gap: 14px; margin-left: auto; color: var(--sub); }
-  .status { color: var(--sub); }
-  table { width: 100%; border-collapse: collapse; background: #fff; }
-  th { background: var(--navy); color: #fff; font-weight: 700; font-size: 12.5px; padding: 8px 8px; text-align: center; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
-  td { border-bottom: 1px solid var(--line); padding: 8px 8px; vertical-align: middle; }
-  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  td.c { text-align: center; }
-  .tablewrap { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: calc(100vh - 140px); }
-  tr.sum:hover td { background: #f7f9fc; }
-  tr.sum td.part { font-weight: 700; }
-  .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; white-space: nowrap; }
-  .lv1 { background: var(--g-bg); color: var(--g-ink); }
-  .lv2 { background: var(--y-bg); color: var(--y-ink); }
-  .lv3 { background: var(--r-bg); color: var(--r-ink); }
-  .krw { font-weight: 700; }
-  .fx { color: var(--sub); font-size: 11.5px; }
-  .warn { color: var(--warn); font-weight: 700; font-size: 12.5px; }
-  .warnbar { background: var(--warn-bg); color: var(--warn); font-weight: 700; padding: 7px 10px; border-radius: 6px; margin: 0 0 10px; }
-  a { color: var(--blue); text-decoration: none; }
+  input[type=number] { width: 100%; padding: 9px 11px; border: 1px solid var(--rule); background: var(--inset); border-radius: 9px; font-size: 15px; outline: none; font-variant-numeric: tabular-nums; }
+  input[type=checkbox] { accent-color: var(--teal); }
+  button { font-size: 14px; border-radius: 9px; padding: 10px 14px; cursor: pointer; border: 1px solid transparent; font-weight: 700; }
+  .primary { background: var(--teal); color: #fff; }
+  .primary:hover { background: #095c53; }
+  .excel { background: var(--surface); color: var(--ink); border-color: var(--rule); }
+  .excel:hover:not(:disabled) { border-color: var(--teal); color: var(--teal); }
+  button:disabled { opacity: .4; cursor: default; }
+  .small { font-size: 12.5px; color: var(--sub); font-weight: 400; line-height: 1.5; }
+  .side label.small { align-items: flex-start; }
+
+  /* 결과 머리 */
+  .toolbar { display: flex; align-items: center; gap: 14px; margin: 26px 2px 10px; flex-wrap: wrap; }
+  .toolbar h2 { font-size: 17px; margin: 0; font-weight: 800; letter-spacing: -0.3px; }
+  .status { color: var(--sub); font-size: 13px; }
+  .toolbar .filters { display: flex; gap: 16px; margin-left: auto; color: var(--sub); align-items: center; font-size: 13px; flex-wrap: wrap; }
+  .toolbar .filters label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .legend { display: flex; gap: 6px; align-items: center; }
+
+  /* 표 */
+  .tablewrap { background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; overflow: auto; max-height: calc(100vh - 120px); }
+  table { width: 100%; border-collapse: collapse; background: transparent; }
+  th { background: var(--surface); color: var(--faint); font-weight: 600; font-size: 12px; padding: 11px 10px; text-align: left;
+       white-space: nowrap; position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--rule); }
+  td { border-bottom: 1px solid var(--rule-2); padding: 11px 10px; vertical-align: middle; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.c { text-align: center; white-space: nowrap; }
+  tr.sum { transition: background .12s; }
+  tr.sum:hover td { background: #fafcfb; }
+  tr.sum td.part { font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+  .krw { font-weight: 700; font-variant-numeric: tabular-nums; }
+  tr.sum td.n .krw { font-size: 15px; color: var(--teal); }
+  .fx { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--faint); }
+  .err { color: var(--red); }
+  .warn { color: var(--red); font-weight: 600; font-size: 12.5px; }
+  .spec { font-size: 12.5px; color: var(--sub); }
+  .tip { cursor: help; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+  a { color: var(--blue); text-decoration: none; white-space: nowrap; }
   a:hover { text-decoration: underline; }
-  .toggle { background: #eef2f8; color: var(--navy); padding: 5px 10px; font-size: 12.5px; }
-  tr.detail > td { background: #f8fafd; padding: 12px 14px 16px; }
-  .detail table th { background: #44546a; position: static; }
-  .detail tr.best td { background: var(--best); font-weight: 700; }
-  .muted { color: var(--sub); }
-  .err { color: var(--warn); }
-  .total td { font-weight: 700; background: #eef2f8; }
-  .empty { padding: 40px; text-align: center; color: var(--sub); }
-  .spec { font-size: 12px; color: #34405a; white-space: nowrap; }
-  .tip { cursor: help; border-bottom: 1px dotted #99a; }
-  .legend { display: flex; gap: 10px; align-items: center; color: var(--sub); font-size: 12.5px; }
-  .hbtn { background: rgba(255,255,255,.14); color: #fff; border: 0; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 700; }
-  .hbtn:hover { background: rgba(255,255,255,.25); }
-  .modal { position: fixed; inset: 0; background: rgba(15,22,40,.55); display: none; place-items: center; z-index: 10; }
+  .total td { font-weight: 800; background: var(--inset); border-bottom: 0; }
+  .total td.n { color: var(--teal); font-size: 15px; }
+  .empty { padding: 48px 20px; text-align: center; color: var(--faint); }
+
+  /* 안전도 · 등급 표시: 점 + 글자 */
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; white-space: nowrap; border: 1px solid transparent; }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .lv1, .g1 { background: var(--teal-bg); color: var(--teal); }
+  .lv2, .g2 { background: var(--amber-bg); color: var(--amber); }
+  .lv3 { background: var(--red-bg); color: var(--red); }
+  .g3 { background: var(--rule-2); color: var(--sub); }
+  .cn { display: inline-block; color: var(--red); border: 1px solid #efc1bc; font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; margin-left: 4px; vertical-align: 1px; }
+  .save { color: var(--teal); font-weight: 800; white-space: nowrap; }
+
+  /* 펼친 상세 */
+  .toggle { background: var(--surface); color: var(--ink); border: 1px solid var(--rule); padding: 5px 11px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .toggle:hover { border-color: var(--teal); color: var(--teal); }
+  tr.detail > td { background: var(--inset); padding: 14px 18px 18px 16px; border-left: 3px solid var(--teal); }
+  tr.detail table { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+  tr.detail table th { position: static; background: var(--surface); }
+  td { word-break: keep-all; }
+  tr.detail td.c, tr.detail td.n { white-space: nowrap; }
+  tr.detail td.spec, tr.detail td.small { min-width: 130px; }
+  tr.detail tr.best td { background: var(--best); font-weight: 700; }
+  tr.detail tr.best td:first-child { box-shadow: inset 3px 0 0 var(--teal); }
+  .warnbar { background: var(--red-bg); color: var(--red); font-weight: 600; font-size: 13px; padding: 8px 12px; border-radius: 8px; margin: 0 0 12px; }
+
+  /* 대체품 */
+  .alt { margin-top: 16px; padding-top: 14px; border-top: 1px dashed #cfd6d3; }
+  .althead { margin-bottom: 9px; font-size: 13.5px; }
+  .althead b { font-size: 14.5px; margin-right: 6px; }
+  .altbtn { background: var(--surface); color: var(--teal); border: 1px solid var(--teal); padding: 8px 14px; font-weight: 700; }
+  .altbtn:hover { background: var(--teal-bg); }
+  .altbtn .small { color: var(--sub); margin-left: 4px; }
+  .alt table th { background: var(--surface); }
+
+  /* 나만의 대체품 */
+  .myblk { background: #fffdf5; border: 1px solid #ecdcae; border-radius: 10px; padding: 11px 13px; margin-bottom: 12px; }
+  .myblk table { margin-top: 8px; }
+  .myblk table th { background: transparent; }
+  .starbtn { background: var(--surface); border: 1px solid var(--rule); color: var(--sub); padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .starbtn:hover { border-color: #c9a227; color: #8a6d1a; }
+  .starbtn.on { background: #fff6d6; border-color: #e2c565; color: #7a5d0c; }
+  .mynote { width: 100%; min-width: 160px; font-size: 12.5px; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); outline: none; }
+  .mybadge { display: inline-block; background: #fff1c2; color: #7a5d0c; border-radius: 4px; font-size: 11px; font-weight: 700; padding: 0 5px; margin-left: 6px; vertical-align: 1px; }
+
+  /* 창 */
+  .modal { position: fixed; inset: 0; background: rgba(23,34,48,.45); display: none; place-items: center; z-index: 10; }
   .modal.on { display: grid; }
-  .modal .in { background: #fff; border-radius: 12px; padding: 22px; width: min(360px, 92vw); text-align: center; }
-  .modal .in h3 { margin: 0 0 6px; }
+  .modal .in { background: var(--surface); border-radius: 14px; padding: 22px; width: min(360px, 92vw); text-align: center; }
+  .modal .in h3 { margin: 0 0 6px; font-size: 17px; }
+  .modal .in.wide { width: min(1120px, 96vw); max-height: 86vh; overflow: auto; text-align: left; }
   #qr { display: grid; place-items: center; margin: 14px 0; min-height: 220px; }
-  .url { word-break: break-all; font-size: 13px; background: #f4f6fa; padding: 8px; border-radius: 6px; }
+  .url { word-break: break-all; font-size: 13px; background: var(--inset); padding: 8px; border-radius: 8px; }
+
+  /* 핸드폰 카드 */
   #cards { display: none; }
-  .modal .in.wide { width: min(1100px, 96vw); max-height: 86vh; overflow: auto; text-align: left; }
-  .myblk { background: #fffbea; border: 1px solid #f0d58c; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
-  .myblk table th { background: #8a6d1a; }
-  .starbtn { background: #fff; border: 1px solid #e0c060; color: #8a6d1a; padding: 4px 9px; font-size: 12px; white-space: nowrap; }
-  .starbtn.on { background: #ffe9a8; }
-  .mynote { width: 100%; min-width: 160px; font: inherit; font-size: 12.5px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 6px; }
-  .mybadge { display: inline-block; background: #ffe9a8; color: #8a6d1a; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 1px 5px; margin-left: 4px; }
-  .alt { margin-top: 14px; padding-top: 12px; border-top: 2px dashed #cfd8e6; }
-  .althead { margin-bottom: 8px; }
-  .altbtn { background: #fff7e6; color: #8a4b00; border: 1px solid #f0c36d; padding: 8px 14px; }
-  .altbtn:hover { background: #ffefcc; }
-  .alt table th { background: #7a5a1c; }
-  .g1 { background: var(--g-bg); color: var(--g-ink); }
-  .g2 { background: var(--y-bg); color: var(--y-ink); }
-  .g3 { background: #e9ecf2; color: #4a5368; }
-  .cn { display: inline-block; background: #ffe3e3; color: #b3261e; font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
-  .save { color: #1e6b34; font-weight: 800; }
-  .pc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+  .pc { background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; padding: 15px; margin-bottom: 10px; }
   .pc .h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .pc .h b { font-size: 16px; word-break: break-all; }
-  .pc .big { font-size: 20px; font-weight: 800; margin: 8px 0 2px; }
-  .pc .line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--sub); font-size: 13px; margin-top: 6px; }
-  .pc .off { border-top: 1px solid var(--line); padding: 10px 0 2px; margin-top: 10px; }
-  .pc .off.best { background: var(--best); margin: 10px -14px 0; padding: 10px 14px 6px; }
+  .pc .big { font-size: 22px; font-weight: 800; margin: 8px 0 2px; color: var(--teal); font-variant-numeric: tabular-nums; letter-spacing: -0.3px; }
+  .pc .line { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; color: var(--sub); font-size: 13px; margin-top: 6px; }
+  .pc .off { border-top: 1px solid var(--rule-2); padding: 11px 0 3px; margin-top: 10px; }
+  .pc .off.best { background: var(--best); margin: 10px -15px 0; padding: 11px 15px 7px; box-shadow: inset 3px 0 0 var(--teal); }
   .pc .off .r1 { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-  .pc .links a { margin-right: 12px; font-weight: 700; }
+  .pc .links a { margin-right: 12px; font-weight: 600; }
+
   @media (max-width: 900px) { .search { grid-template-columns: 1fr; } }
   @media (max-width: 760px) {
-    header { padding: 12px 14px; flex-wrap: wrap; gap: 8px; }
-    header .meta { margin-left: 0; flex-wrap: wrap; }
+    header { padding: 10px 14px; flex-wrap: wrap; gap: 6px; position: static; }
+    header .meta { margin-left: 0; justify-content: flex-start; }
     main { padding: 12px 12px 40px; }
     .card { padding: 14px; }
-    textarea { height: 110px; font-size: 16px; }
+    textarea { height: 104px; font-size: 16px; }
     input[type=number] { font-size: 16px; }
-    .toolbar .filters { margin-left: 0; flex-wrap: wrap; }
+    .toolbar .filters { margin-left: 0; }
     .legend { display: none; }
     .tablewrap { display: none; }
     #cards { display: block; }
     #qrbtn { display: none; }
   }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
 <header>
   <h1>칩 레이더<span>AI코어 부품 검색</span></h1>
-  <div class="meta"><span id="meta"><span class="chip">연결 중…</span></span><button class="hbtn" id="mybtn">⭐ 내 대체품 목록 <span id="mycount"></span></button><button class="hbtn" id="qrbtn" style="display:none">📱 핸드폰으로 보기</button><button class="hbtn" id="logout" style="display:none">로그아웃</button></div>
+  <div class="meta"><span id="meta"><span class="chip plain">연결 중…</span></span><button class="hbtn" id="mybtn">내 대체품 목록 <span id="mycount"></span></button><button class="hbtn" id="qrbtn" style="display:none">핸드폰으로 열기</button><button class="hbtn" id="logout" style="display:none">로그아웃</button></div>
 </header>
 
 <main>
   <section class="card search">
     <div>
-      <label class="t" for="input">부품 번호 (여러 개 가능)</label>
-      <textarea id="input" spellcheck="false" placeholder="한 줄에 하나씩, 수량은 뒤에 적으세요. 엑셀에서 두 칸(부품번호, 수량)을 복사해 붙여 넣어도 돼요.&#10;&#10;C3M0065090D 100&#10;C3D10065A 500&#10;UCC21520DWR, 1000"></textarea>
-      <div class="hint">한 번에 최대 <b id="maxn">50</b>개 · 수량을 안 적으면 오른쪽 기본 수량으로 검색 · <b>Ctrl + Enter</b> 로 바로 검색</div>
+      <label class="t" for="input">부품 번호</label>
+      <textarea id="input" spellcheck="false" placeholder="한 줄에 하나씩, 수량은 뒤에 적으세요&#10;C3M0065090D 100&#10;C3D10065A 500&#10;UCC21520DWR, 1000"></textarea>
+      <div class="hint">한 번에 <b id="maxn">50</b>개까지. 엑셀에서 부품번호·수량 두 칸을 복사해 붙여 넣어도 돼요. 수량이 없으면 기본 수량으로 찾아요. <b>Ctrl+Enter</b>로 바로 검색.</div>
     </div>
     <div class="side">
       <div>
@@ -141,7 +195,7 @@
       </div>
       <button class="primary" id="go">검색</button>
       <button class="excel" id="xls" disabled>엑셀로 저장</button>
-      <label class="row small"><input type="checkbox" id="fresh"> 방금 검색한 부품도 새로 검색 (보통은 30분 동안 저장된 결과 사용)</label>
+      <label class="row small"><input type="checkbox" id="fresh"> 새로 검색 (끄면 30분 안에 찾은 결과를 다시 씀)</label>
     </div>
   </section>
 
@@ -149,7 +203,7 @@
     <h2>검색 결과</h2>
     <span class="status" id="status"></span>
     <div class="filters">
-      <div class="legend"><span class="badge lv1">① 안전·공인</span><span class="badge lv2">② 확인 필요</span><span class="badge lv3">③ 가품 주의</span></div>
+      <div class="legend"><span class="badge lv1">공인</span><span class="badge lv2">확인 필요</span><span class="badge lv3">가품 주의</span></div>
       <label><input type="checkbox" id="onlyStock"> 재고 있는 곳만</label>
       <label><input type="checkbox" id="onlySafe"> 공인 유통사만</label>
       <button class="toggle" id="openAll">상세 모두 펼치기</button>
@@ -159,8 +213,8 @@
   <div class="tablewrap">
     <table id="sum">
       <thead><tr>
-        <th>검색 부품</th><th>수량</th><th>최저가 (재고 있음)</th><th>안전도</th><th>단가</th><th>합계</th><th>재고</th>
-        <th>공인 유통사 최저가</th><th>공인 합계</th><th>경고</th><th>링크</th><th></th>
+        <th>부품</th><th class="n">수량</th><th>최저가 (재고 있음)</th><th>안전도</th><th class="n">단가</th><th class="n">합계</th><th class="n">재고</th>
+        <th>공인 유통사 최저가</th><th class="n">공인 합계</th><th>경고</th><th>링크</th><th></th>
       </tr></thead>
       <tbody id="body"><tr><td colspan="12" class="empty">부품 번호를 넣고 검색해 보세요.</td></tr></tbody>
     </table>
@@ -169,7 +223,7 @@
 </main>
 
 <div class="modal" id="mymodal"><div class="in wide">
-  <div class="row" style="justify-content:space-between"><h3 style="margin:0">⭐ 나만의 대체품 목록</h3><button class="toggle" onclick="document.getElementById('mymodal').classList.remove('on')">닫기 ✕</button></div>
+  <div class="row" style="justify-content:space-between"><h3 style="margin:0">나만의 대체품 목록</h3><button class="toggle" onclick="document.getElementById('mymodal').classList.remove('on')">닫기 ✕</button></div>
   <div class="small" style="margin:6px 0 10px">직접 확인한 대체품 짝이에요. 그 부품을 검색하면 상세 화면 맨 위에 나와요. 메모 칸에 확인한 내용(예: 데이터시트 확인, 고객 승인)을 적어 두세요.</div>
   <div id="mylistbody"></div>
 </div></div>
@@ -195,6 +249,7 @@ let BATCH = 50;
 const ALT = {};
 let MY = {};      // 나만의 대체품 목록 { 원래부품(대문자): [ {alt_mpn, alt_mfr, ...}, ... ] }
 const SPEC_KEYS = ["전압", "전류", "온저항", "용량", "전력", "패키지"];
+const sf = (t) => String(t || "").replace(/^[①②③]\s*/, "");  // 안전도 글자에서 번호 떼기 (점 색으로 구분)
 const nk = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");  // 결과 번호 -> 대체품 결과 ("loading" / {error} / 응답)
 let DATA = null;        // 마지막 검색 결과
 let ITEMS = [];         // 마지막 검색 목록
@@ -236,11 +291,11 @@ async function info() {
     $("qrbtn").style.display = PUBLIC_URL ? "" : "none";
     $("logout").style.display = r.login ? "" : "none";
     $("maxn").textContent = r.max_items;
-    $("meta").innerHTML = r.sources.map(s => `<span class="chip">● ${esc(s)}</span>`).join("") +
-      (r.missing || []).map(m => `<span class="chip" style="background:#c00000">키 없음: ${esc(m)}</span>`).join("") +
-      `<span class="chip">1$ = ₩${Math.round(r.krw).toLocaleString()} / ¥${r.cny.toFixed(2)}</span>`;
+    $("meta").innerHTML = r.sources.map(s => `<span class="chip">${esc(s)}</span>`).join("") +
+      (r.missing || []).map(m => `<span class="chip bad">키 없음: ${esc(m)}</span>`).join("") +
+      `<span class="chip rate">1$ = ₩${Math.round(r.krw).toLocaleString()} · ¥${r.cny.toFixed(2)}</span>`;
   } catch (e) {
-    $("meta").innerHTML = `<span class="chip">서버 연결 안 됨 — 잠시 뒤 새로고침 해 보세요</span>`;
+    $("meta").innerHTML = `<span class="chip bad">서버에 연결하지 못했어요. 잠시 뒤 새로고침하세요</span>`;
   }
 }
 
@@ -306,10 +361,10 @@ function render() {
     const warns = Object.entries(r.warnings || {}).map(([m, v]) => `${m}: ${[...new Set(v.map(x => x.split(": ").slice(1).join(": ")))].join(", ")}`);
     const open = OPEN.has(i);
     html += `<tr class="sum">
-      <td class="part">${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge" title="나만의 대체품">⭐${MY[nk(r.part)].length}</span>` : ""}</td>
+      <td class="part">${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge" title="나만의 대체품">★${MY[nk(r.part)].length}</span>` : ""}</td>
       <td class="n">${num(r.qty)}</td>
       <td>${r.error ? `<span class="err">오류: ${esc(r.error)}</span>` : b ? `${esc(b.site)} <span class="muted">${esc(b.mpn)}</span>` : (r.offers.length ? `<span class="err">${num(r.qty)}개 재고 있는 곳 없음</span>` : `<span class="err">찾지 못함</span>`)}</td>
-      <td class="c">${b ? `<span class="badge lv${b.level}">${esc(b.safety)}</span>` : ""}</td>
+      <td class="c">${b ? `<span class="badge lv${b.level}">${esc(sf(b.safety))}</span>` : ""}</td>
       <td class="n">${b ? `<span class="krw">${won(b.unit_krw)}</span><br><span class="fx">$${b.unit_usd} · ¥${b.unit_cny}</span>` : "-"}</td>
       <td class="n krw">${b ? won(b.total_krw) : "-"}</td>
       <td class="n">${b ? num(b.stock) : "-"}</td>
@@ -336,11 +391,11 @@ function cards() {
     if (b) tBest += b.total_krw || 0;
     const open = OPEN.has(i);
     const warns = Object.keys(r.warnings || {}).length ? `<div class="warn" style="margin-top:6px">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + ": " + [...new Set(v.map(x => x.split(": ").slice(1).join(": ")))].map(esc).join(", ")).join(" / ")}</div>` : "";
-    h += `<div class="pc"><div class="h"><b>${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge">⭐${MY[nk(r.part)].length}</span>` : ""}</b><span class="muted">${num(r.qty)}개</span></div>`;
+    h += `<div class="pc"><div class="h"><b>${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge">★${MY[nk(r.part)].length}</span>` : ""}</b><span class="muted">${num(r.qty)}개</span></div>`;
     if (r.error) h += `<div class="err">오류: ${esc(r.error)}</div>`;
     else if (!b) h += `<div class="err" style="margin-top:6px">${r.offers.length ? num(r.qty) + "개 재고 있는 곳 없음" : "찾지 못함"}</div>`;
     else h += `<div class="big">${won(b.unit_krw)} <span class="small">/개</span></div>
-      <div class="line"><span class="badge lv${b.level}">${esc(b.safety)}</span><span>${esc(b.site)}</span><span>재고 ${num(b.stock)}</span><span>합계 <b>${won(b.total_krw)}</b></span></div>
+      <div class="line"><span class="badge lv${b.level}">${esc(sf(b.safety))}</span><span>${esc(b.site)}</span><span>재고 ${num(b.stock)}</span><span>합계 <b>${won(b.total_krw)}</b></span></div>
       ${s && s !== b ? `<div class="line">공인 최저가: ${esc(s.site)} ${won(s.unit_krw)} · 합계 ${won(s.total_krw)}</div>` : ""}
       <div class="line links">${link(b.url, b.site + "에서 보기")}${link(b.datasheet, "PDF")}</div>`;
     h += warns;
@@ -348,7 +403,7 @@ function cards() {
     if (open) h += r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o)).map(({ o, j }) => {
       const spec = SPEC_KEYS.map(k => o.spec[k]).filter(Boolean).join(" · ");
       return `<div class="off ${j === r.best ? "best" : ""}">
-        <div class="r1"><span><span class="badge lv${o.level}">${esc(o.safety)}</span> <b>${esc(o.site)}</b></span><b>${won(o.unit_krw)}</b></div>
+        <div class="r1"><span><span class="badge lv${o.level}">${esc(sf(o.safety))}</span> <b>${esc(o.site)}</b></span><b>${won(o.unit_krw)}</b></div>
         <div class="line"><span>${esc(o.mpn)}</span><span>재고 ${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</span><span>MOQ ${num(o.moq)}</span>${o.lead ? `<span>납기 ${esc(o.lead)}</span>` : ""}<span>합계 ${won(o.total_krw)}</span></div>
         ${spec ? `<div class="line spec">${esc(spec)}</div>` : ""}
         ${o.status ? `<div class="warn">${esc(o.status)}</div>` : ""}
@@ -368,14 +423,14 @@ function detail(r, i) {
   if (!rows.length) return warnbar + `<div class="muted">조건에 맞는 결과가 없어요. (위 필터를 확인하세요)</div>` + altBlock(r, i, false);
   return warnbar + `<table><thead><tr>
     <th>안전도</th><th>사이트</th><th>제조사</th><th>부품번호</th><th>제품 페이지</th><th>데이터시트</th><th>포장</th>
-    <th>재고</th><th>MOQ</th><th>단가 (₩)</th><th>합계 (₩)</th><th>$ / ¥</th><th>납기</th><th>사양</th><th>경고</th>
+    <th class="n">재고</th><th class="n">MOQ</th><th class="n">단가</th><th class="n">합계</th><th class="n">$ / ¥</th><th>납기</th><th>사양</th><th>경고</th>
   </tr></thead><tbody>` + rows.map(({ o, j }) => {
     const spec = SPEC_KEYS.map(k => o.spec[k]).filter(Boolean).join(" · ");
     const tip = o.breaks.map(([q, p]) => `${q.toLocaleString()}개 이상: ₩${p.toLocaleString()}`).join("\n");
     return `<tr class="${j === r.best ? "best" : ""}">
-      <td class="c"><span class="badge lv${o.level}">${esc(o.safety)}</span></td>
+      <td class="c"><span class="badge lv${o.level}">${esc(sf(o.safety))}</span></td>
       <td>${esc(o.site)}</td><td>${esc(o.mfr)}</td><td title="${esc(o.desc)}">${esc(o.mpn)}</td>
-      <td class="c">${link(o.url, o.site + "에서 보기")}</td><td class="c">${link(o.datasheet, "PDF 보기")}</td>
+      <td class="c">${link(o.url, "열기")}</td><td class="c">${link(o.datasheet, "PDF")}</td>
       <td class="c">${esc(o.pkg || "-")}</td>
       <td class="n">${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</td>
       <td class="n">${num(o.moq)}</td>
@@ -411,7 +466,7 @@ async function loadMy() {
 function isSaved(part, mpn) { return (MY[nk(part)] || []).some(e => nk(e.alt_mpn) === nk(mpn)); }
 function starBtn(r, i, k) {
   const c = ALT[i].candidates[k], on = isSaved(r.part, c.mpn);
-  return `<button class="starbtn ${on ? "on" : ""}" data-star="${i}:${k}">${on ? "⭐ 저장됨" : "☆ 저장"}</button>`;
+  return `<button class="starbtn ${on ? "on" : ""}" data-star="${i}:${k}">${on ? "★ 저장됨" : "☆ 저장"}</button>`;
 }
 async function myPost(path, body) {
   const res = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -443,8 +498,8 @@ const MYHEAD = (withOrig) => `<tr>${withOrig ? "<th>원래 부품</th>" : ""}<th
 function myBlock(r, mobile) {
   const list = MY[nk(r.part)] || [];
   if (!list.length) return "";
-  if (mobile) return `<div class="myblk"><b>⭐ 나만의 대체품</b>` + list.map(e => `<div class="line"><b>${esc(e.alt_mpn)}</b><span>${esc(e.alt_mfr)}</span>${e.china ? '<span class="cn">중국</span>' : ""}<span>${e.unit_krw ? won(e.unit_krw) : ""}</span>${e.note ? `<span>· ${esc(e.note)}</span>` : ""}</div>`).join("") + `</div>`;
-  return `<div class="myblk"><b>⭐ 나만의 대체품</b> <span class="small">직접 확인해 저장한 짝 · 단가는 저장 당시 값 ("지금 가격"을 누르면 다시 검색)</span><table><thead>${MYHEAD(false)}</thead><tbody>${myRows(list, r.part, false)}</tbody></table></div>`;
+  if (mobile) return `<div class="myblk"><b>나만의 대체품</b>` + list.map(e => `<div class="line"><b>${esc(e.alt_mpn)}</b><span>${esc(e.alt_mfr)}</span>${e.china ? '<span class="cn">중국</span>' : ""}<span>${e.unit_krw ? won(e.unit_krw) : ""}</span>${e.note ? `<span>· ${esc(e.note)}</span>` : ""}</div>`).join("") + `</div>`;
+  return `<div class="myblk"><b>나만의 대체품</b> <span class="small">직접 확인해 저장한 짝 · 단가는 저장 당시 값 ("지금 가격"을 누르면 다시 검색)</span><table><thead>${MYHEAD(false)}</thead><tbody>${myRows(list, r.part, false)}</tbody></table></div>`;
 }
 function renderMy() {
   const keys = Object.keys(MY);
@@ -471,7 +526,7 @@ async function loadAlt(i, fresh) {
 function altBlock(r, i, mobile) {
   if (!r.offers.length && !r.error) return "";
   const a = ALT[i];
-  const btn = `<button class="altbtn" data-alt="${i}">🔄 대체품 찾기 <span class="small">(사양 비슷한 제품 · 중국 브랜드 표시)</span></button>`;
+  const btn = `<button class="altbtn" data-alt="${i}">대체품 찾기 <span class="small">사양이 비슷한 제품과 중국 브랜드</span></button>`;
   if (!a) return `<div class="alt">${btn}</div>`;
   if (a === "loading") return `<div class="alt"><div class="muted">대체품 찾는 중… (사양으로 여러 사이트 검색)</div></div>`;
   if (a.error) return `<div class="alt"><div class="err">대체품 찾기 실패: ${esc(a.error)}</div>${btn}</div>`;
@@ -491,12 +546,12 @@ function altBlock(r, i, mobile) {
       ${c.status ? `<div class="warn">${esc(c.status)}</div>` : ""}
       <div class="line links">${link(c.url, "사이트에서 보기")}${link(c.datasheet, "PDF")} ${starBtn(r, i, a.candidates.indexOf(c))}</div></div>`).join("") + note + `</div>`;
   return `<div class="alt">${head}<table><thead><tr>
-    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지 (바로가기)</th><th>데이터시트</th><th>재고</th><th>단가 (₩)</th><th>원래보다</th><th>합계 (₩)</th><th>사양</th><th>다른 점</th><th>경고</th><th>내 목록</th>
+    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지</th><th>데이터시트</th><th class="n">재고</th><th class="n">단가</th><th>원래보다</th><th class="n">합계</th><th>사양</th><th>다른 점</th><th>경고</th><th>내 목록</th>
   </tr></thead><tbody>` + a.candidates.map((c, k) => `<tr>
       <td class="c"><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span></td>
       <td>${esc(c.mfr)} ${c.china ? '<span class="cn">중국</span>' : ""}</td>
       <td title="${esc(c.desc)}">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener"><b>${esc(c.mpn)}</b></a>` : esc(c.mpn)}</td><td>${esc(c.site)}</td>
-      <td class="c">${link(c.url, c.site + "에서 보기 ↗")}</td><td class="c">${link(c.datasheet, "PDF 보기")}</td>
+      <td class="c">${link(c.url, "열기")}</td><td class="c">${link(c.datasheet, "PDF")}</td>
       <td class="n">${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</td>
       <td class="n krw">${won(c.unit_krw)}</td><td class="c">${saveTxt(c)}</td><td class="n">${won(c.total_krw)}</td>
       <td class="spec">${esc(SPEC_KEYS.map(k => c.spec[k]).filter(Boolean).join(" · "))}</td>
