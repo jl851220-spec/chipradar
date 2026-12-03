@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>칩 레이더 · AI코어 부품 검색</title>
+<style>
+  :root {
+    --navy: #1f3864; --navy-2: #2c4a7e; --ink: #1d2433; --sub: #5b6475; --line: #e3e7ee;
+    --bg: #f4f6fa; --card: #fff; --blue: #0563c1; --best: #ddebf7;
+    --g-bg: #c6efce; --g-ink: #1e6b34; --y-bg: #ffeb9c; --y-ink: #7a5b00; --r-bg: #ffc7ce; --r-ink: #9c0006;
+    --warn: #c00000; --warn-bg: #fce4d6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+         font-size: 14px; color: var(--ink); background: var(--bg); }
+  header { background: var(--navy); color: #fff; padding: 14px 28px; display: flex; align-items: center; gap: 18px; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: -0.3px; }
+  header h1 span { font-weight: 400; opacity: .7; font-size: 14px; margin-left: 8px; }
+  header .meta { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+  .chip { background: rgba(255,255,255,.14); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+  main { max-width: 1500px; margin: 0 auto; padding: 22px 28px 60px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .search { display: grid; grid-template-columns: 1fr 260px; gap: 18px; }
+  textarea { width: 100%; height: 132px; resize: vertical; font: 14px/1.6 Consolas, "맑은 고딕", monospace;
+             border: 1px solid #cdd3de; border-radius: 8px; padding: 10px 12px; outline: none; }
+  textarea:focus, input[type=number]:focus { border-color: var(--navy-2); box-shadow: 0 0 0 3px rgba(44,74,126,.15); }
+  label.t { display: block; font-weight: 700; margin-bottom: 6px; }
+  .hint { color: var(--sub); font-size: 12.5px; margin-top: 6px; line-height: 1.5; }
+  .side { display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  input[type=number] { width: 100%; padding: 8px 10px; border: 1px solid #cdd3de; border-radius: 8px; font-size: 14px; outline: none; }
+  button { font: inherit; border-radius: 8px; padding: 10px 14px; cursor: pointer; border: 1px solid transparent; font-weight: 700; }
+  .primary { background: var(--navy); color: #fff; }
+  .primary:hover { background: var(--navy-2); }
+  .excel { background: #fff; color: #1e6b34; border-color: #8cc79b; }
+  .excel:hover { background: #eef8f0; }
+  button:disabled { opacity: .45; cursor: default; }
+  .small { font-size: 12.5px; color: var(--sub); font-weight: 400; }
+  .toolbar { display: flex; align-items: center; gap: 16px; margin: 20px 2px 10px; flex-wrap: wrap; }
+  .toolbar h2 { font-size: 16px; margin: 0; }
+  .toolbar .filters { display: flex; gap: 14px; margin-left: auto; color: var(--sub); }
+  .status { color: var(--sub); }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th { background: var(--navy); color: #fff; font-weight: 700; font-size: 12.5px; padding: 8px 8px; text-align: center; white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+  td { border-bottom: 1px solid var(--line); padding: 8px 8px; vertical-align: middle; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.c { text-align: center; }
+  .tablewrap { border: 1px solid var(--line); border-radius: 10px; overflow: auto; max-height: calc(100vh - 140px); }
+  tr.sum:hover td { background: #f7f9fc; }
+  tr.sum td.part { font-weight: 700; }
+  .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-weight: 700; font-size: 12px; white-space: nowrap; }
+  .lv1 { background: var(--g-bg); color: var(--g-ink); }
+  .lv2 { background: var(--y-bg); color: var(--y-ink); }
+  .lv3 { background: var(--r-bg); color: var(--r-ink); }
+  .krw { font-weight: 700; }
+  .fx { color: var(--sub); font-size: 11.5px; }
+  .warn { color: var(--warn); font-weight: 700; font-size: 12.5px; }
+  .warnbar { background: var(--warn-bg); color: var(--warn); font-weight: 700; padding: 7px 10px; border-radius: 6px; margin: 0 0 10px; }
+  a { color: var(--blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .toggle { background: #eef2f8; color: var(--navy); padding: 5px 10px; font-size: 12.5px; }
+  tr.detail > td { background: #f8fafd; padding: 12px 14px 16px; }
+  .detail table th { background: #44546a; position: static; }
+  .detail tr.best td { background: var(--best); font-weight: 700; }
+  .muted { color: var(--sub); }
+  .err { color: var(--warn); }
+  .total td { font-weight: 700; background: #eef2f8; }
+  .empty { padding: 40px; text-align: center; color: var(--sub); }
+  .spec { font-size: 12px; color: #34405a; white-space: nowrap; }
+  .tip { cursor: help; border-bottom: 1px dotted #99a; }
+  .legend { display: flex; gap: 10px; align-items: center; color: var(--sub); font-size: 12.5px; }
+  .hbtn { background: rgba(255,255,255,.14); color: #fff; border: 0; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 700; }
+  .hbtn:hover { background: rgba(255,255,255,.25); }
+  .modal { position: fixed; inset: 0; background: rgba(15,22,40,.55); display: none; place-items: center; z-index: 10; }
+  .modal.on { display: grid; }
+  .modal .in { background: #fff; border-radius: 12px; padding: 22px; width: min(360px, 92vw); text-align: center; }
+  .modal .in h3 { margin: 0 0 6px; }
+  #qr { display: grid; place-items: center; margin: 14px 0; min-height: 220px; }
+  .url { word-break: break-all; font-size: 13px; background: #f4f6fa; padding: 8px; border-radius: 6px; }
+  #cards { display: none; }
+  .pc { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 10px; }
+  .pc .h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .pc .h b { font-size: 16px; word-break: break-all; }
+  .pc .big { font-size: 20px; font-weight: 800; margin: 8px 0 2px; }
+  .pc .line { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--sub); font-size: 13px; margin-top: 6px; }
+  .pc .off { border-top: 1px solid var(--line); padding: 10px 0 2px; margin-top: 10px; }
+  .pc .off.best { background: var(--best); margin: 10px -14px 0; padding: 10px 14px 6px; }
+  .pc .off .r1 { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .pc .links a { margin-right: 12px; font-weight: 700; }
+  @media (max-width: 900px) { .search { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) {
+    header { padding: 12px 14px; flex-wrap: wrap; gap: 8px; }
+    header .meta { margin-left: 0; flex-wrap: wrap; }
+    main { padding: 12px 12px 40px; }
+    .card { padding: 14px; }
+    textarea { height: 110px; font-size: 16px; }
+    input[type=number] { font-size: 16px; }
+    .toolbar .filters { margin-left: 0; flex-wrap: wrap; }
+    .legend { display: none; }
+    .tablewrap { display: none; }
+    #cards { display: block; }
+    #qrbtn { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>칩 레이더<span>AI코어 부품 검색</span></h1>
+  <div class="meta"><span id="meta"><span class="chip">연결 중…</span></span><button class="hbtn" id="qrbtn" style="display:none">📱 핸드폰으로 보기</button><button class="hbtn" id="logout" style="display:none">로그아웃</button></div>
+</header>
+
+<main>
+  <section class="card search">
+    <div>
+      <label class="t" for="input">부품 번호 (여러 개 가능)</label>
+      <textarea id="input" spellcheck="false" placeholder="한 줄에 하나씩, 수량은 뒤에 적으세요. 엑셀에서 두 칸(부품번호, 수량)을 복사해 붙여 넣어도 돼요.&#10;&#10;C3M0065090D 100&#10;C3D10065A 500&#10;UCC21520DWR, 1000"></textarea>
+      <div class="hint">한 번에 최대 <b id="maxn">50</b>개 · 수량을 안 적으면 오른쪽 기본 수량으로 검색 · <b>Ctrl + Enter</b> 로 바로 검색</div>
+    </div>
+    <div class="side">
+      <div>
+        <label class="t" for="qty">기본 수량</label>
+        <input id="qty" type="number" min="1" value="1">
+      </div>
+      <button class="primary" id="go">검색</button>
+      <button class="excel" id="xls" disabled>엑셀로 저장</button>
+      <label class="row small"><input type="checkbox" id="fresh"> 방금 검색한 부품도 새로 검색 (보통은 30분 동안 저장된 결과 사용)</label>
+    </div>
+  </section>
+
+  <div class="toolbar">
+    <h2>검색 결과</h2>
+    <span class="status" id="status"></span>
+    <div class="filters">
+      <div class="legend"><span class="badge lv1">① 안전·공인</span><span class="badge lv2">② 확인 필요</span><span class="badge lv3">③ 가품 주의</span></div>
+      <label><input type="checkbox" id="onlyStock"> 재고 있는 곳만</label>
+      <label><input type="checkbox" id="onlySafe"> 공인 유통사만</label>
+      <button class="toggle" id="openAll">상세 모두 펼치기</button>
+    </div>
+  </div>
+
+  <div class="tablewrap">
+    <table id="sum">
+      <thead><tr>
+        <th>검색 부품</th><th>수량</th><th>최저가 (재고 있음)</th><th>안전도</th><th>단가</th><th>합계</th><th>재고</th>
+        <th>공인 유통사 최저가</th><th>공인 합계</th><th>경고</th><th>링크</th><th></th>
+      </tr></thead>
+      <tbody id="body"><tr><td colspan="12" class="empty">부품 번호를 넣고 검색해 보세요.</td></tr></tbody>
+    </table>
+  </div>
+  <div id="cards"><div class="empty">부품 번호를 넣고 검색해 보세요.</div></div>
+</main>
+
+<div class="modal" id="modal"><div class="in">
+  <h3>핸드폰으로 보기</h3>
+  <div class="small">핸드폰 카메라로 QR 코드를 찍으세요. 핸드폰에서 즐겨찾기(홈 화면에 추가)해 두면 편해요.</div>
+  <div id="qr"></div>
+  <div class="url" id="purl"></div>
+  <div class="hint">이 주소는 바뀌지 않아요. 핸드폰에서 홈 화면에 추가해 두세요.</div>
+  <button class="primary" style="margin-top:12px;width:100%" onclick="document.getElementById('modal').classList.remove('on')">닫기</button>
+</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+<script>
+const $ = (id) => document.getElementById(id);
+async function api(url, opt) {
+  const res = await fetch(url, opt);
+  if (res.status === 401) { location.href = "/login"; throw new Error("로그인이 필요해요"); }
+  return res;
+}
+let PUBLIC_URL = "";
+let BATCH = 50;
+let DATA = null;        // 마지막 검색 결과
+let ITEMS = [];         // 마지막 검색 목록
+const OPEN = new Set(); // 펼친 부품
+
+const won = (v) => v == null ? "-" : "₩" + v.toLocaleString("ko-KR");
+const num = (v) => v == null ? "-" : Number(v).toLocaleString("ko-KR");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const link = (url, text) => url && /^https?:/.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
+
+function save(k, v) { try { localStorage.setItem("chipradar." + k, v); } catch (e) {} }
+function load(k) { try { return localStorage.getItem("chipradar." + k); } catch (e) { return null; } }
+
+// 입력 해석: "부품 수량", "부품,수량", "부품<탭>수량", "1,000개" 등
+function parseInput() {
+  const def = Math.max(1, parseInt($("qty").value) || 1);
+  const items = [];
+  for (const raw of $("input").value.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const toks = line.split(/\t|;|\s{1,}|,(?!\d{3}\b)/).map(t => t.trim()).filter(Boolean);
+    let part = null, qty = null;
+    for (const t of toks) {
+      const q = t.replace(/,|개|ea|pcs/gi, "");
+      if (part && /^\d+$/.test(q)) { qty = parseInt(q); continue; }
+      if (!part) part = t;
+    }
+    if (part) items.push({ part, qty: qty || def });
+  }
+  return items;
+}
+
+async function info() {
+  try {
+    const r = await (await api("/api/info")).json();
+    PUBLIC_URL = r.public_url || (r.cloud ? location.origin : "");
+    BATCH = r.batch || 50;
+    $("qrbtn").style.display = PUBLIC_URL ? "" : "none";
+    $("logout").style.display = r.login ? "" : "none";
+    $("maxn").textContent = r.max_items;
+    $("meta").innerHTML = r.sources.map(s => `<span class="chip">● ${esc(s)}</span>`).join("") +
+      `<span class="chip">1$ = ₩${Math.round(r.krw).toLocaleString()} / ¥${r.cny.toFixed(2)}</span>`;
+  } catch (e) {
+    $("meta").innerHTML = `<span class="chip">서버 연결 안 됨 — 잠시 뒤 새로고침 해 보세요</span>`;
+  }
+}
+
+async function search() {
+  const items = parseInput();
+  if (!items.length) { $("status").textContent = "부품 번호를 넣어 주세요."; return; }
+  const max = parseInt($("maxn").textContent) || 50;
+  if (items.length > max) { $("status").innerHTML = `<span class="err">한 번에 ${max}개까지만 돼요. (지금 ${items.length}개)</span>`; return; }
+  save("input", $("input").value); save("qty", $("qty").value);
+  $("go").disabled = true; $("xls").disabled = true;
+  const t0 = Date.now();
+  const all = new Array(items.length);
+  let done = 0, krw = 0, cny = 0;
+  const groups = [];
+  for (let i = 0; i < items.length; i += BATCH) groups.push([i, items.slice(i, i + BATCH)]);
+  $("status").textContent = `${items.length}개 검색 중… (사이트 여러 곳을 동시에 찾고 있어요)`;
+  try {
+    // 서버 한도 때문에 BATCH 개씩 나눠서, 2묶음씩 동시에 보냄
+    let next = 0;
+    async function worker() {
+      while (next < groups.length) {
+        const [start, chunk] = groups[next++];
+        const res = await api("/api/search", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: chunk, fresh: $("fresh").checked }) });
+        const r = await res.json();
+        if (!res.ok) throw new Error(r.error || res.status);
+        krw = r.krw; cny = r.cny;
+        r.results.forEach((x, k) => { all[start + k] = x; });
+        done += chunk.length;
+        $("status").textContent = `${items.length}개 중 ${done}개 완료…`;
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    DATA = { krw, cny, results: all }; ITEMS = items; OPEN.clear();
+    if (items.length === 1) OPEN.add(0);
+    render();
+    const sec = ((Date.now() - t0) / 1000).toFixed(1);
+    const cached = all.filter(x => x.cached).length;
+    const errs = all.filter(x => x.site_errors && x.site_errors.length).length;
+    $("status").textContent = `${items.length}개 완료 · ${sec}초` + (cached ? ` · ${cached}개는 저장된 결과 사용` : "") +
+      (errs ? ` · ${errs}개는 일부 사이트 응답 실패` : "");
+    $("xls").disabled = false;
+  } catch (e) {
+    $("status").innerHTML = `<span class="err">검색 실패: ${esc(e.message)}</span>`;
+  } finally { $("go").disabled = false; }
+}
+
+function visible(o) {
+  if ($("onlyStock").checked && !o.stock) return false;
+  if ($("onlySafe").checked && o.level !== 1) return false;
+  return true;
+}
+
+function render() {
+  if (!DATA) return;
+  let html = "", tBest = 0, tSafe = 0;
+  DATA.results.forEach((r, i) => {
+    const b = r.best != null ? r.offers[r.best] : null;
+    const s = r.best_safe != null ? r.offers[r.best_safe] : null;
+    if (b) tBest += b.total_krw || 0;
+    if (s) tSafe += s.total_krw || 0;
+    const warns = Object.entries(r.warnings || {}).map(([m, v]) => `${m}: ${[...new Set(v.map(x => x.split(": ").slice(1).join(": ")))].join(", ")}`);
+    const open = OPEN.has(i);
+    html += `<tr class="sum">
+      <td class="part">${esc(r.part)}</td>
+      <td class="n">${num(r.qty)}</td>
+      <td>${r.error ? `<span class="err">오류: ${esc(r.error)}</span>` : b ? `${esc(b.site)} <span class="muted">${esc(b.mpn)}</span>` : (r.offers.length ? `<span class="err">${num(r.qty)}개 재고 있는 곳 없음</span>` : `<span class="err">찾지 못함</span>`)}</td>
+      <td class="c">${b ? `<span class="badge lv${b.level}">${esc(b.safety)}</span>` : ""}</td>
+      <td class="n">${b ? `<span class="krw">${won(b.unit_krw)}</span><br><span class="fx">$${b.unit_usd} · ¥${b.unit_cny}</span>` : "-"}</td>
+      <td class="n krw">${b ? won(b.total_krw) : "-"}</td>
+      <td class="n">${b ? num(b.stock) : "-"}</td>
+      <td>${s ? (s === b ? `<span class="muted">← 최저가와 같음</span>` : `${esc(s.site)} ${won(s.unit_krw)}`) : "-"}</td>
+      <td class="n">${s ? won(s.total_krw) : "-"}</td>
+      <td class="warn">${warns.map(esc).join("<br>")}</td>
+      <td class="c">${b ? link(b.url, "보기") : ""}${b && b.datasheet ? " · " + link(b.datasheet, "PDF") : ""}</td>
+      <td class="c"><button class="toggle" data-i="${i}">${open ? "접기 ▲" : `상세 ${r.offers.length}건 ▼`}</button></td>
+    </tr>`;
+    if (open) html += `<tr class="detail"><td colspan="12">${detail(r)}</td></tr>`;
+  });
+  if (DATA.results.length > 1)
+    html += `<tr class="total"><td>합계 (${DATA.results.length}개)</td><td></td><td></td><td></td><td></td><td class="n">${won(tBest)}</td><td></td><td></td><td class="n">${won(tSafe)}</td><td colspan="3"></td></tr>`;
+  $("body").innerHTML = html;
+  $("cards").innerHTML = cards();
+  $("openAll").textContent = OPEN.size === DATA.results.length ? "상세 모두 접기" : "상세 모두 펼치기";
+}
+
+function cards() {
+  let h = "", tBest = 0;
+  DATA.results.forEach((r, i) => {
+    const b = r.best != null ? r.offers[r.best] : null;
+    const s = r.best_safe != null ? r.offers[r.best_safe] : null;
+    if (b) tBest += b.total_krw || 0;
+    const open = OPEN.has(i);
+    const warns = Object.keys(r.warnings || {}).length ? `<div class="warn" style="margin-top:6px">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + ": " + [...new Set(v.map(x => x.split(": ").slice(1).join(": ")))].map(esc).join(", ")).join(" / ")}</div>` : "";
+    h += `<div class="pc"><div class="h"><b>${esc(r.part)}</b><span class="muted">${num(r.qty)}개</span></div>`;
+    if (r.error) h += `<div class="err">오류: ${esc(r.error)}</div>`;
+    else if (!b) h += `<div class="err" style="margin-top:6px">${r.offers.length ? num(r.qty) + "개 재고 있는 곳 없음" : "찾지 못함"}</div>`;
+    else h += `<div class="big">${won(b.unit_krw)} <span class="small">/개</span></div>
+      <div class="line"><span class="badge lv${b.level}">${esc(b.safety)}</span><span>${esc(b.site)}</span><span>재고 ${num(b.stock)}</span><span>합계 <b>${won(b.total_krw)}</b></span></div>
+      ${s && s !== b ? `<div class="line">공인 최저가: ${esc(s.site)} ${won(s.unit_krw)} · 합계 ${won(s.total_krw)}</div>` : ""}
+      <div class="line links">${link(b.url, b.site + "에서 보기")}${link(b.datasheet, "PDF")}</div>`;
+    h += warns;
+    if (r.offers.length) h += `<button class="toggle" style="margin-top:10px;width:100%" data-i="${i}">${open ? "접기 ▲" : `사이트별 ${r.offers.length}건 보기 ▼`}</button>`;
+    if (open) h += r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o)).map(({ o, j }) => {
+      const spec = ["전압", "전류", "온저항", "패키지"].map(k => o.spec[k]).filter(Boolean).join(" · ");
+      return `<div class="off ${j === r.best ? "best" : ""}">
+        <div class="r1"><span><span class="badge lv${o.level}">${esc(o.safety)}</span> <b>${esc(o.site)}</b></span><b>${won(o.unit_krw)}</b></div>
+        <div class="line"><span>${esc(o.mpn)}</span><span>재고 ${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</span><span>MOQ ${num(o.moq)}</span>${o.lead ? `<span>납기 ${esc(o.lead)}</span>` : ""}<span>합계 ${won(o.total_krw)}</span></div>
+        ${spec ? `<div class="line spec">${esc(spec)}</div>` : ""}
+        ${o.status ? `<div class="warn">${esc(o.status)}</div>` : ""}
+        <div class="line links">${link(o.url, "사이트에서 보기")}${link(o.datasheet, "PDF")}</div></div>`;
+    }).join("");
+    h += `</div>`;
+  });
+  if (DATA.results.length > 1) h += `<div class="pc"><div class="h"><b>합계 (${DATA.results.length}개)</b><b>${won(tBest)}</b></div></div>`;
+  return h;
+}
+
+function detail(r) {
+  const rows = r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o));
+  const warnbar = Object.keys(r.warnings || {}).length
+    ? `<div class="warnbar">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + " — " + v.map(esc).join(", ")).join(" / ")} → 대체품 검토 권장</div>` : "";
+  if (!rows.length) return warnbar + `<div class="muted">조건에 맞는 결과가 없어요. (위 필터를 확인하세요)</div>`;
+  return warnbar + `<table><thead><tr>
+    <th>안전도</th><th>사이트</th><th>제조사</th><th>부품번호</th><th>제품 페이지</th><th>데이터시트</th><th>포장</th>
+    <th>재고</th><th>MOQ</th><th>단가 (₩)</th><th>합계 (₩)</th><th>$ / ¥</th><th>납기</th><th>사양</th><th>경고</th>
+  </tr></thead><tbody>` + rows.map(({ o, j }) => {
+    const spec = ["전압", "전류", "온저항", "패키지"].map(k => o.spec[k]).filter(Boolean).join(" · ");
+    const tip = o.breaks.map(([q, p]) => `${q.toLocaleString()}개 이상: ₩${p.toLocaleString()}`).join("\n");
+    return `<tr class="${j === r.best ? "best" : ""}">
+      <td class="c"><span class="badge lv${o.level}">${esc(o.safety)}</span></td>
+      <td>${esc(o.site)}</td><td>${esc(o.mfr)}</td><td title="${esc(o.desc)}">${esc(o.mpn)}</td>
+      <td class="c">${link(o.url, o.site + "에서 보기")}</td><td class="c">${link(o.datasheet, "PDF 보기")}</td>
+      <td class="c">${esc(o.pkg || "-")}</td>
+      <td class="n">${o.stock ? num(o.stock) : '<span class="err">없음</span>'}</td>
+      <td class="n">${num(o.moq)}</td>
+      <td class="n"><span class="tip" title="${esc(tip)}">${won(o.unit_krw)}</span></td>
+      <td class="n">${won(o.total_krw)}</td>
+      <td class="n fx">${o.unit_usd != null ? "$" + o.unit_usd + "<br>¥" + o.unit_cny : "-"}</td>
+      <td class="c">${esc(o.lead || "-")}</td>
+      <td class="spec">${esc(spec)}</td>
+      <td class="warn">${esc(o.status)}</td>
+    </tr>`;
+  }).join("") + `</tbody></table><div class="hint">단가에 마우스를 올리면 수량별 가격이 보여요. 파란 줄이 최저가(재고 있음)예요.</div>`;
+}
+
+// ---------------------------------------------------------------- 엑셀 (브라우저에서 직접 만듦, 설치 없음)
+const XL = (() => {
+  const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/></numFmts>
+<fonts count="8">
+<font><sz val="10"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><b/><sz val="10"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><b/><sz val="15"/><color rgb="FF1F3864"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><b/><sz val="10"/><color rgb="FFC00000"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><u/><sz val="10"/><color rgb="FF0563C1"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><sz val="10"/><color rgb="FF595959"/><name val="맑은 고딕"/><family val="2"/></font>
+<font><b/><u/><sz val="10"/><color rgb="FF0563C1"/><name val="맑은 고딕"/><family val="2"/></font>
+</fonts>
+<fills count="8">
+<fill><patternFill patternType="none"/></fill>
+<fill><patternFill patternType="gray125"/></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FF1F3864"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFC6EFCE"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFFEB9C"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFFCE4D6"/><bgColor indexed="64"/></patternFill></fill>
+</fills>
+<borders count="2">
+<border><left/><right/><top/><bottom/><diagonal/></border>
+<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>
+</borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="20">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="4" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="5" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="1" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="3" fontId="1" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf numFmtId="164" fontId="1" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="4" fontId="1" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+<xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="4" fillId="7" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+<xf numFmtId="0" fontId="7" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+  const S = { TEXT: 0, TITLE: 1, HEAD: 2, CELL: 3, INT: 4, USD: 5, CNY: 6, G: 7, Y: 8, R: 9, WARN: 10, LINK: 11, BOLD: 12,
+              BCELL: 13, BINT: 14, BUSD: 15, BCNY: 16, SUB: 17, ALERT: 18 };
+  const LV = { 1: S.G, 2: S.Y, 3: S.R };
+  const x = (t) => String(t ?? "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const col = (n) => { let s = ""; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const link = (url, label) => url && /^https?:/.test(url) ? { f: `HYPERLINK("${url.slice(0, 250).replace(/"/g, "%22")}","${String(label).replace(/"/g, "'")}")`, v: label } : "";
+
+  function cell(ref, v, s) {
+    if (v === null || v === undefined || v === "") return `<c r="${ref}" s="${s}"/>`;
+    if (typeof v === "object") return `<c r="${ref}" s="${s}" t="str"><f>${x(v.f)}</f><v>${x(v.v)}</v></c>`;
+    if (typeof v === "number" && isFinite(v)) return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+    return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
+  }
+  function sheet(rows, widths, { freeze, filter, merges = [], heights = {} } = {}) {
+    let o = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0">`;
+    if (freeze) o += `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>`;
+    o += `</sheetView></sheetViews><sheetFormatPr defaultRowHeight="16.5"/><cols>` +
+      widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("") + `</cols><sheetData>`;
+    rows.forEach((row, r) => {
+      const h = heights[r + 1];
+      o += `<row r="${r + 1}"${h ? ` ht="${h}" customHeight="1"` : ""}>` +
+        row.map((c, ci) => c ? cell(col(ci + 1) + (r + 1), c[0], c[1]) : "").join("") + `</row>`;
+    });
+    o += `</sheetData>`;
+    if (filter) o += `<autoFilter ref="${filter}"/>`;
+    if (merges.length) o += `<mergeCells count="${merges.length}">` + merges.map(m => `<mergeCell ref="${m}"/>`).join("") + `</mergeCells>`;
+    return o + `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>`;
+  }
+
+  // ---- 압축 없는 zip (xlsx 는 zip 파일)
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  function zip(files) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let off = 0;
+    for (const [name, text] of files) {
+      const nb = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+      h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true);
+      h.setUint16(26, nb.length, true);
+      parts.push(new Uint8Array(h.buffer), nb, data);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+      c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+      c.setUint16(28, nb.length, true); c.setUint32(42, off, true);
+      central.push(new Uint8Array(c.buffer), nb);
+      off += 30 + nb.length + data.length;
+    }
+    const csize = central.reduce((a, b) => a + b.length, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+    e.setUint32(12, csize, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+  function workbook(sheets, definedNames = "") {
+    const n = sheets.length;
+    const files = [
+      ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+        sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("") + `</Types>`],
+      ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+      ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>` +
+        sheets.map(([name], i) => `<sheet name="${x(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("") + `</sheets>${definedNames}</workbook>`],
+      ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+        sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("") +
+        `<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+      ["xl/styles.xml", STYLES],
+      ...sheets.map(([, xml], i) => [`xl/worksheets/sheet${i + 1}.xml`, xml]),
+    ];
+    return zip(files);
+  }
+
+  const HEAD = ["안전도", "사이트", "제조사", "부품번호", "제품 페이지", "데이터시트", "포장", "재고", "MOQ", "주문수량",
+    "단가 (₩)", "합계 (₩)", "단가 ($)", "단가 (¥)", "납기", "전압", "전류", "온저항", "패키지", "경고", "제품 설명"];
+  const WIDTHS = [14, 10, 18, 20, 17, 11, 9, 10, 7, 9, 11, 14, 10, 10, 8, 9, 10, 10, 12, 26, 45];
+
+  function build(data) {
+    const { krw, cny, results } = data;
+    const now = new Date(), pad = (v) => String(v).padStart(2, "0");
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    // 요약
+    const head1 = ["검색 부품", "요청 수량", "최저가 사이트", "안전도", "단가 (₩)", "합계 (₩)", "재고",
+      "공인 최저가 사이트", "공인 단가 (₩)", "공인 합계 (₩)", "공인 재고", "경고", "최저가 보기", "데이터시트"];
+    const rows1 = [[["칩 레이더 검색 결과", S.TITLE]],
+      [[`부품 ${results.length}개     검색: ${stamp}     환율: 1달러 = ₩${Math.round(krw).toLocaleString()} / ¥${cny.toFixed(2)}     정렬: 원화 기준 싼 순 (재고 있는 곳 기준)`, S.SUB]],
+      [["안전도:  ① 안전 · 공인 유통사 (정품 보증)    ② 확인 필요 (판매처 확인)    ③ 가품 주의 (브로커)", S.SUB]],
+      head1.map(h => [h, S.HEAD])];
+    let tb = 0, ts = 0;
+    for (const r of results) {
+      const b = r.best != null ? r.offers[r.best] : null, s = r.best_safe != null ? r.offers[r.best_safe] : null;
+      if (b) tb += b.total_krw || 0;
+      if (s) ts += s.total_krw || 0;
+      const warn = Object.entries(r.warnings || {}).map(([m, v]) => `${m}: ${v.join(", ")}`).join("; ");
+      const ds = (b || s || r.offers[0] || {}).datasheet;
+      rows1.push([[r.part, S.BCELL], [r.qty, S.INT],
+        [b ? `${b.site} ${b.mpn}` : (r.error ? "오류: " + r.error : "재고 있는 곳 없음"), S.CELL],
+        b ? [b.safety, LV[b.level]] : ["재고 없음", S.R],
+        [b ? b.unit_krw : "-", S.INT], [b ? b.total_krw : "-", S.INT], [b ? b.stock : "-", S.INT],
+        [s ? `${s.site} ${s.mpn}` : "-", S.CELL], [s ? s.unit_krw : "-", S.INT], [s ? s.total_krw : "-", S.INT],
+        [s ? s.stock : "-", S.INT], [warn, S.WARN], [b ? link(b.url, "바로 보기") : "", S.LINK], [link(ds, "PDF 보기"), S.LINK]]);
+    }
+    rows1.push([["합계", S.BCELL], ["", S.CELL], ["", S.CELL], ["", S.CELL], ["", S.CELL], [tb, S.BINT], ["", S.CELL], ["", S.CELL], ["", S.CELL], [ts, S.BINT]]);
+    const n1 = 4 + results.length;
+    const sh1 = sheet(rows1, [20, 9, 26, 14, 11, 14, 9, 26, 12, 14, 9, 40, 11, 10],
+      { freeze: 4, filter: `A4:${col(head1.length)}${n1}`, merges: [2, 3].map(r => `A${r}:${col(head1.length)}${r}`), heights: { 1: 24, 4: 22 } });
+    // 전체 비교
+    const head2 = ["검색 부품", "요청 수량", ...HEAD];
+    const rows2 = [[["전체 비교 (부품별, 원화 기준 싼 순)", S.TITLE]], head2.map(h => [h, S.HEAD])];
+    for (const r of results) r.offers.forEach((o, j) => {
+      const best = j === r.best;
+      const [t, i, u, c] = best ? [S.BCELL, S.BINT, S.BUSD, S.BCNY] : [S.CELL, S.INT, S.USD, S.CNY];
+      const sp = o.spec || {};
+      rows2.push([[r.part, t], [r.qty, i], [o.safety, LV[o.level]], [o.site, t], [o.mfr, t], [o.mpn, t],
+        [link(o.url, o.site + "에서 보기"), S.LINK], [link(o.datasheet, "PDF 보기"), S.LINK], [o.pkg || "-", t],
+        [o.stock || "없음", i], [o.moq, i], [o.order_qty, i], [o.unit_krw ?? "-", i], [o.total_krw ?? "-", i],
+        [o.unit_usd ?? "-", u], [o.unit_cny ?? "-", c], [o.lead || "-", t],
+        [sp["전압"] || "", t], [sp["전류"] || "", t], [sp["온저항"] || "", t], [sp["패키지"] || "", t],
+        [o.status || "", S.WARN], [o.desc || "", t]]);
+    });
+    const n2 = rows2.length;
+    const sh2 = sheet(rows2, [20, 9, ...WIDTHS], { freeze: 2, filter: `A2:${col(head2.length)}${n2}`, heights: { 1: 24, 2: 22 } });
+    // 수량별 가격
+    const rows3 = [[["수량별 가격 (사이트가 주는 가격 구간 전부)", S.TITLE]], [],
+      ["검색 부품", "사이트", "부품번호", "포장", "수량 이상", "단가 (₩)", "단가 ($)", "단가 (¥)"].map(h => [h, S.HEAD])];
+    for (const r of results) for (const o of r.offers) for (const [q, w, usd] of o.breaks || []) {
+      const d = usd ?? w / krw;
+      rows3.push([[r.part, S.CELL], [o.site, S.CELL], [o.mpn, S.CELL], [o.pkg || "-", S.CELL], [q, S.INT], [w, S.INT],
+        [Math.round(d * 10000) / 10000, S.USD], [Math.round(d * cny * 100) / 100, S.CNY]]);
+    }
+    const sh3 = sheet(rows3, [20, 10, 20, 10, 10, 12, 11, 11], { freeze: 3 });
+    const names = `<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'요약'!$A$4:$${col(head1.length)}$${n1}</definedName>` +
+      `<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">'전체 비교'!$A$2:$${col(head2.length)}$${n2}</definedName></definedNames>`;
+    const first = (results[0] ? results[0].part : "검색").replace(/[\\/:*?"<>|\s]+/g, "_");
+    const tag = results.length === 1 ? first : `${first}_외${results.length - 1}개`;
+    const fname = `칩레이더_${tag}_${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.xlsx`;
+    return { blob: workbook([["요약", sh1], ["전체 비교", sh2], ["수량별 가격", sh3]], names), name: fname };
+  }
+  return { build };
+})();
+
+async function downloadExcel() {
+  if (!DATA) return;
+  try {
+    const { blob, name } = XL.build(DATA);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $("status").textContent = `엑셀 저장 완료: ${name} (다운로드 폴더)`;
+  } catch (e) {
+    $("status").innerHTML = `<span class="err">엑셀 저장 실패: ${esc(e.message)}</span>`;
+  }
+}
+
+
+$("go").onclick = search;
+$("xls").onclick = downloadExcel;
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) search(); });
+$("onlyStock").onchange = $("onlySafe").onchange = render;
+$("cards").addEventListener("click", e => {
+  const b = e.target.closest("button.toggle"); if (!b) return;
+  const i = +b.dataset.i; OPEN.has(i) ? OPEN.delete(i) : OPEN.add(i); render();
+});
+$("logout").onclick = async () => { try { await fetch("/api/logout", { method: "POST", body: "{}" }); } catch (e) {} location.href = "/login"; };
+$("qrbtn").onclick = () => {
+  if (!PUBLIC_URL) return;
+  $("purl").textContent = PUBLIC_URL; $("qr").innerHTML = "";
+  if (window.QRCode) new QRCode($("qr"), { text: PUBLIC_URL, width: 220, height: 220 });
+  else $("qr").textContent = "QR 코드를 못 불러왔어요. 아래 주소를 핸드폰에 보내 주세요.";
+  $("modal").classList.add("on");
+};
+$("body").addEventListener("click", e => {
+  const b = e.target.closest("button.toggle"); if (!b) return;
+  const i = +b.dataset.i; OPEN.has(i) ? OPEN.delete(i) : OPEN.add(i); render();
+});
+$("openAll").onclick = () => {
+  if (!DATA) return;
+  if (OPEN.size === DATA.results.length) OPEN.clear(); else DATA.results.forEach((_, i) => OPEN.add(i));
+  render();
+};
+$("input").value = load("input") || "";
+$("qty").value = load("qty") || 1;
+info();
+</script>
+</body>
+</html>
