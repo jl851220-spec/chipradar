@@ -577,7 +577,8 @@ function queries(fam, spec, desc) {
 function score(orig, cand, fam) {
   const diffs = [];
   let pts = 0, max = 0;
-  const ov = volts(orig["전압"]), cv = volts(cand["전압"]);
+  // DC-DC 모듈은 사이트마다 '전압'이 입력·출력·절연 전압으로 제각각이라 비교하지 않음 (출력 전압은 데이터시트로 확인)
+  const ov = fam === "dcdc" ? null : volts(orig["전압"]), cv = volts(cand["전압"]);
   if (ov) {
     max += 30;
     if (cv) {
@@ -630,7 +631,11 @@ function score(orig, cand, fam) {
     } else { pts += 8; diffs.push("패키지 정보 없음"); }
   }
   if (!max) return { score: 50, diffs: ["비교할 사양 정보가 없음"] };
-  return { score: Math.round(pts / max * 100), diffs };
+  let sc = Math.round(pts / max * 100);
+  if (fam === "dcdc") { sc = Math.min(sc, 80); diffs.push("입력·출력 전압은 데이터시트로 확인"); }
+  // 커패시터: AC 정격(X2 등 안전 규격)을 DC 정격으로 바꾸면 안 됨
+  if (fam === "film_cap" && /dc/i.test(cand["전압"] || "") && !/dc/i.test(orig["전압"] || "")) { sc = Math.min(sc, 70); diffs.push("DC 정격 (원래가 AC·X2 안전 규격이면 대체 불가)"); }
+  return { score: sc, diffs };
 }
 
 const grade = (s) => s >= 85 ? ["거의 동등", 1] : s >= 65 ? ["비슷함 · 확인 필요", 2] : ["참고용", 3];
