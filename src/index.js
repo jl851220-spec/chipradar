@@ -295,8 +295,14 @@ async function tmeOffers(env, products, krw) {
     }
     const plist = (((parBy[p.symbol] || {}).parameters || {}).elements || [])
       .map(x => [x.name, (x.values || []).map(v => v.value).join(", ")]);
-    const statusList = (p.product_status || []).map(s => String(s).toUpperCase());
-    const status = statusList.some(s => /END|DISCONTINU|NOT_IN_OFFER|CANNOT_BE_ORDERED/.test(s)) ? "단종 또는 주문 불가 (TME)" : "";
+    const statusList = (p.product_status || []).map(s => String(typeof s === "string" ? s : (s.name || s.code || s.id || "")).toUpperCase());
+    const ko = [];
+    for (const st of statusList) {
+      if (/END_OF_LIFE|EOL/.test(st)) ko.push("단종 예정 (TME)");
+      else if (/DISCONTINU|WITHDRAWN/.test(st)) ko.push("단종 (TME)");
+      else if (/CANNOT_BE_ORDERED|NOT_IN_OFFER/.test(st)) ko.push("TME에서 주문 불가");
+    }
+    const status = [...new Set(ko)].join(" / ");
     return {
       site: "TME", auth: "공인", mpn: tmeMpn(p), mfr: (p.manufacturer || {}).name || "", desc: p.description || "",
       pkg: "", stock: parseInt(d.stock_quantity, 10) || 0, moq: parseInt(p.minimal_amount, 10) || 1,
@@ -463,12 +469,12 @@ const fmtR = (r) => r === null ? "" : r < 1 ? `${Math.round(r * 1000)}mΩ` : `${
 
 function family(desc, spec) {
   const d = String(desc || "").toLowerCase();
-  const sic = /\bsic\b|sicfet|silicon carbide|sil carb|sil\. carb/.test(d);
+  const sic = /\bsic\b|sicfet|silicon carbide|sil carb|sil\. carb|탄화규소/.test(d);
   if (sic && /fet|mosfet/.test(d)) return "sic_mosfet";
-  if (sic && /schottky|diode|sbd|rectifier/.test(d)) return "sic_diode";
+  if (sic && /schottky|diode|sbd|rectifier|쇼트키|다이오드/.test(d)) return "sic_diode";
   if (/gan/.test(d) && /fet|hemt|transistor/.test(d)) return "gan";
   if (/igbt/.test(d)) return "igbt";
-  if (/gate dr|gate dvr|gate driver|gate drvr|gate drivers/.test(d)) return "gate_driver";
+  if (/gate dr|gate dvr|gt dvr|gate driver|gate drvr|gate drivers|게이트 드라이버/.test(d)) return "gate_driver";
   if (/mosfet|fet/.test(d)) return "mosfet";
   return "other";
 }
@@ -482,7 +488,7 @@ function queries(fam, spec, desc) {
   const vplain = v ? `${v}V` : "";
   switch (fam) {
     case "sic_mosfet": return { dk: `SICFET N-CH ${vplain}`.trim(), mouser: `SiC MOSFET ${vplain}`.trim() };
-    case "sic_diode": return { dk: `DIODE SIL CARB ${vplain}`.trim(), mouser: `SiC Schottky diode ${vplain}`.trim() };
+    case "sic_diode": return { dk: `Silicon Carbide Schottky ${vplain}`.trim(), mouser: `SiC Schottky diode ${vplain}`.trim() };
     case "gan": return { dk: `GANFET ${vplain}`.trim(), mouser: `GaN FET ${vplain}`.trim() };
     case "igbt": return { dk: `IGBT ${vplain}`.trim(), mouser: `IGBT ${vplain}`.trim() };
     case "gate_driver": return { dk: "ISOLATED GATE DRIVER 2CH", mouser: "isolated gate driver dual channel" };
@@ -571,7 +577,11 @@ async function findAlternatives(env, ctx, body) {
   for (const o of pool) {
     const m = normMpn(o.mpn);
     if (!m || m === origMpn || m === partMpn) continue;
-    if (family(`${o.desc} ${o.cat || ""}`, o.spec) !== fam && fam !== "other") continue;
+    const cf = family(`${o.desc} ${o.cat || ""}`, o.spec);
+    // SiC 로 검색해서 나온 후보는 설명에 SiC 가 없어도 같은 종류(다이오드/FET)면 받아 줌 (Digi-Key 설명이 짧을 때가 있음)
+    const looseOk = (fam === "sic_diode" && /diode|rectifier|schottky/i.test(`${o.desc} ${o.cat}`)) ||
+                    (fam === "sic_mosfet" && /fet|mosfet/i.test(`${o.desc} ${o.cat}`) && !/igbt/i.test(o.desc));
+    if (cf !== fam && fam !== "other" && !looseOk) continue;
     const sc = score(orig, o.spec || {}, fam);
     if (!sc || sc.score < 50) continue;
     o.order_qty = Math.max(qty, o.moq || 1);

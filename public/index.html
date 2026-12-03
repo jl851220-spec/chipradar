@@ -389,7 +389,10 @@ async function loadAlt(i, fresh) {
   ALT[i] = "loading"; render();
   try {
     const res = await api("/api/alternatives", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ part: r.part, qty: r.qty, mpn: ref ? ref.mpn : r.part, desc: ref ? ref.desc : r.part, cat: ref ? (ref.cat || "") : "", spec: ref ? ref.spec : {}, fresh: !!fresh }) });
+      body: JSON.stringify({ part: r.part, qty: r.qty, mpn: ref ? ref.mpn : r.part,
+        // 사이트마다 설명이 달라서 (Digi-Key 는 SiC 를 안 적기도 함) 모든 설명을 합쳐 보냄. 기준 설명이 맨 앞
+        desc: [...new Set([ref ? ref.desc : r.part, ...r.offers.map(o => o.desc)].filter(Boolean))].join(" | ").slice(0, 400),
+        cat: [...new Set(r.offers.map(o => o.cat).filter(Boolean))].join(" | "), spec: ref ? ref.spec : {}, fresh: !!fresh }) });
     const j = await res.json();
     if (!res.ok) throw new Error(j.error || res.status);
     ALT[i] = j;
