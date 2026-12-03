@@ -79,6 +79,13 @@
   #qr { display: grid; place-items: center; margin: 14px 0; min-height: 220px; }
   .url { word-break: break-all; font-size: 13px; background: #f4f6fa; padding: 8px; border-radius: 6px; }
   #cards { display: none; }
+  .modal .in.wide { width: min(1100px, 96vw); max-height: 86vh; overflow: auto; text-align: left; }
+  .myblk { background: #fffbea; border: 1px solid #f0d58c; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  .myblk table th { background: #8a6d1a; }
+  .starbtn { background: #fff; border: 1px solid #e0c060; color: #8a6d1a; padding: 4px 9px; font-size: 12px; white-space: nowrap; }
+  .starbtn.on { background: #ffe9a8; }
+  .mynote { width: 100%; min-width: 160px; font: inherit; font-size: 12.5px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 6px; }
+  .mybadge { display: inline-block; background: #ffe9a8; color: #8a6d1a; border-radius: 4px; font-size: 11px; font-weight: 800; padding: 1px 5px; margin-left: 4px; }
   .alt { margin-top: 14px; padding-top: 12px; border-top: 2px dashed #cfd8e6; }
   .althead { margin-bottom: 8px; }
   .altbtn { background: #fff7e6; color: #8a4b00; border: 1px solid #f0c36d; padding: 8px 14px; }
@@ -117,7 +124,7 @@
 <body>
 <header>
   <h1>칩 레이더<span>AI코어 부품 검색</span></h1>
-  <div class="meta"><span id="meta"><span class="chip">연결 중…</span></span><button class="hbtn" id="qrbtn" style="display:none">📱 핸드폰으로 보기</button><button class="hbtn" id="logout" style="display:none">로그아웃</button></div>
+  <div class="meta"><span id="meta"><span class="chip">연결 중…</span></span><button class="hbtn" id="mybtn">⭐ 내 대체품 목록 <span id="mycount"></span></button><button class="hbtn" id="qrbtn" style="display:none">📱 핸드폰으로 보기</button><button class="hbtn" id="logout" style="display:none">로그아웃</button></div>
 </header>
 
 <main>
@@ -161,6 +168,11 @@
   <div id="cards"><div class="empty">부품 번호를 넣고 검색해 보세요.</div></div>
 </main>
 
+<div class="modal" id="mymodal"><div class="in wide">
+  <div class="row" style="justify-content:space-between"><h3 style="margin:0">⭐ 나만의 대체품 목록</h3><button class="toggle" onclick="document.getElementById('mymodal').classList.remove('on')">닫기 ✕</button></div>
+  <div class="small" style="margin:6px 0 10px">직접 확인한 대체품 짝이에요. 그 부품을 검색하면 상세 화면 맨 위에 나와요. 메모 칸에 확인한 내용(예: 데이터시트 확인, 고객 승인)을 적어 두세요.</div>
+  <div id="mylistbody"></div>
+</div></div>
 <div class="modal" id="modal"><div class="in">
   <h3>핸드폰으로 보기</h3>
   <div class="small">핸드폰 카메라로 QR 코드를 찍으세요. 핸드폰에서 즐겨찾기(홈 화면에 추가)해 두면 편해요.</div>
@@ -180,7 +192,9 @@ async function api(url, opt) {
 }
 let PUBLIC_URL = "";
 let BATCH = 50;
-const ALT = {};  // 결과 번호 -> 대체품 결과 ("loading" / {error} / 응답)
+const ALT = {};
+let MY = {};      // 나만의 대체품 목록 { 원래부품(대문자): [ {alt_mpn, alt_mfr, ...}, ... ] }
+const nk = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");  // 결과 번호 -> 대체품 결과 ("loading" / {error} / 응답)
 let DATA = null;        // 마지막 검색 결과
 let ITEMS = [];         // 마지막 검색 목록
 const OPEN = new Set(); // 펼친 부품
@@ -216,6 +230,7 @@ async function info() {
   try {
     const r = await (await api("/api/info")).json();
     PUBLIC_URL = r.public_url || (r.cloud ? location.origin : "");
+    loadMy();
     BATCH = r.batch || 50;
     $("qrbtn").style.display = PUBLIC_URL ? "" : "none";
     $("logout").style.display = r.login ? "" : "none";
@@ -290,7 +305,7 @@ function render() {
     const warns = Object.entries(r.warnings || {}).map(([m, v]) => `${m}: ${[...new Set(v.map(x => x.split(": ").slice(1).join(": ")))].join(", ")}`);
     const open = OPEN.has(i);
     html += `<tr class="sum">
-      <td class="part">${esc(r.part)}</td>
+      <td class="part">${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge" title="나만의 대체품">⭐${MY[nk(r.part)].length}</span>` : ""}</td>
       <td class="n">${num(r.qty)}</td>
       <td>${r.error ? `<span class="err">오류: ${esc(r.error)}</span>` : b ? `${esc(b.site)} <span class="muted">${esc(b.mpn)}</span>` : (r.offers.length ? `<span class="err">${num(r.qty)}개 재고 있는 곳 없음</span>` : `<span class="err">찾지 못함</span>`)}</td>
       <td class="c">${b ? `<span class="badge lv${b.level}">${esc(b.safety)}</span>` : ""}</td>
@@ -320,7 +335,7 @@ function cards() {
     if (b) tBest += b.total_krw || 0;
     const open = OPEN.has(i);
     const warns = Object.keys(r.warnings || {}).length ? `<div class="warn" style="margin-top:6px">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + ": " + [...new Set(v.map(x => x.split(": ").slice(1).join(": ")))].map(esc).join(", ")).join(" / ")}</div>` : "";
-    h += `<div class="pc"><div class="h"><b>${esc(r.part)}</b><span class="muted">${num(r.qty)}개</span></div>`;
+    h += `<div class="pc"><div class="h"><b>${esc(r.part)}${(MY[nk(r.part)] || []).length ? `<span class="mybadge">⭐${MY[nk(r.part)].length}</span>` : ""}</b><span class="muted">${num(r.qty)}개</span></div>`;
     if (r.error) h += `<div class="err">오류: ${esc(r.error)}</div>`;
     else if (!b) h += `<div class="err" style="margin-top:6px">${r.offers.length ? num(r.qty) + "개 재고 있는 곳 없음" : "찾지 못함"}</div>`;
     else h += `<div class="big">${won(b.unit_krw)} <span class="small">/개</span></div>
@@ -338,7 +353,7 @@ function cards() {
         ${o.status ? `<div class="warn">${esc(o.status)}</div>` : ""}
         <div class="line links">${link(o.url, "사이트에서 보기")}${link(o.datasheet, "PDF")}</div></div>`;
     }).join("");
-    if (open) h += altBlock(r, i, true);
+    if (open) h += myBlock(r, true) + altBlock(r, i, true);
     h += `</div>`;
   });
   if (DATA.results.length > 1) h += `<div class="pc"><div class="h"><b>합계 (${DATA.results.length}개)</b><b>${won(tBest)}</b></div></div>`;
@@ -347,8 +362,8 @@ function cards() {
 
 function detail(r, i) {
   const rows = r.offers.map((o, j) => ({ o, j })).filter(x => visible(x.o));
-  const warnbar = Object.keys(r.warnings || {}).length
-    ? `<div class="warnbar">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + " — " + v.map(esc).join(", ")).join(" / ")} → 대체품 검토 권장</div>` : "";
+  const warnbar = myBlock(r, false) + (Object.keys(r.warnings || {}).length
+    ? `<div class="warnbar">⚠ ${Object.entries(r.warnings).map(([m, v]) => esc(m) + " — " + v.map(esc).join(", ")).join(" / ")} → 대체품 검토 권장</div>` : "");
   if (!rows.length) return warnbar + `<div class="muted">조건에 맞는 결과가 없어요. (위 필터를 확인하세요)</div>` + altBlock(r, i, false);
   return warnbar + `<table><thead><tr>
     <th>안전도</th><th>사이트</th><th>제조사</th><th>부품번호</th><th>제품 페이지</th><th>데이터시트</th><th>포장</th>
@@ -384,6 +399,59 @@ function refPrice(r) {
   const ps = r.offers.map(o => o.unit_krw).filter(Boolean);
   return ps.length ? Math.min(...ps) : null;
 }
+// ---------------------------------------------------------------- 나만의 대체품 목록
+async function loadMy() {
+  try { const j = await (await api("/api/mylist")).json(); if (j.list) MY = j.list; } catch (e) {}
+  const n = Object.values(MY).reduce((a, l) => a + l.length, 0);
+  $("mycount").textContent = n ? `(${n})` : "";
+  if (DATA) render();
+  if ($("mymodal").classList.contains("on")) renderMy();
+}
+function isSaved(part, mpn) { return (MY[nk(part)] || []).some(e => nk(e.alt_mpn) === nk(mpn)); }
+function starBtn(r, i, k) {
+  const c = ALT[i].candidates[k], on = isSaved(r.part, c.mpn);
+  return `<button class="starbtn ${on ? "on" : ""}" data-star="${i}:${k}">${on ? "⭐ 저장됨" : "☆ 저장"}</button>`;
+}
+async function myPost(path, body) {
+  const res = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j.error || res.status);
+  MY = j.list || MY;
+}
+async function toggleStar(i, k) {
+  const r = DATA.results[i], c = ALT[i].candidates[k];
+  try {
+    if (isSaved(r.part, c.mpn)) await myPost("/api/mylist/delete", { orig: r.part, alt_mpn: c.mpn });
+    else await myPost("/api/mylist", { orig: r.part, alt: c, note: "" });
+  } catch (e) { $("status").innerHTML = `<span class="err">내 목록 저장 실패: ${esc(e.message)}</span>`; }
+  loadMy();
+}
+function myRows(entries, origLabel, withOrig) {
+  return entries.map(e => `<tr>
+    ${withOrig ? `<td><b>${esc(origLabel)}</b></td>` : ""}
+    <td><b>${esc(e.alt_mpn)}</b></td><td>${esc(e.alt_mfr)} ${e.china ? '<span class="cn">중국</span>' : ""}</td><td>${esc(e.site)}</td>
+    <td class="spec">${esc(["전압","전류","온저항","패키지"].map(x => (e.spec || {})[x]).filter(Boolean).join(" · "))}</td>
+    <td class="n">${e.unit_krw ? won(e.unit_krw) : "-"}</td><td class="c">${e.score ?? "-"}</td>
+    <td><input class="mynote" data-orig="${esc(origLabel)}" data-alt="${esc(e.alt_mpn)}" value="${esc(e.note || "")}" placeholder="메모 (확인 내용)"></td>
+    <td class="small">${esc(e.saved_at || "")}</td>
+    <td class="c">${link(e.url, "보기")} ${link(e.datasheet, "PDF")}</td>
+    <td class="c"><button class="starbtn" data-addsearch="${esc(e.alt_mpn)}">지금 가격</button> <button class="starbtn" data-mydel="${esc(origLabel)}|${esc(e.alt_mpn)}">지우기</button></td>
+  </tr>`).join("");
+}
+const MYHEAD = (withOrig) => `<tr>${withOrig ? "<th>원래 부품</th>" : ""}<th>대체품</th><th>브랜드</th><th>사이트</th><th>사양</th><th>저장 당시 단가</th><th>점수</th><th>메모</th><th>저장일</th><th>링크</th><th></th></tr>`;
+function myBlock(r, mobile) {
+  const list = MY[nk(r.part)] || [];
+  if (!list.length) return "";
+  if (mobile) return `<div class="myblk"><b>⭐ 나만의 대체품</b>` + list.map(e => `<div class="line"><b>${esc(e.alt_mpn)}</b><span>${esc(e.alt_mfr)}</span>${e.china ? '<span class="cn">중국</span>' : ""}<span>${e.unit_krw ? won(e.unit_krw) : ""}</span>${e.note ? `<span>· ${esc(e.note)}</span>` : ""}</div>`).join("") + `</div>`;
+  return `<div class="myblk"><b>⭐ 나만의 대체품</b> <span class="small">직접 확인해 저장한 짝 · 단가는 저장 당시 값 ("지금 가격"을 누르면 다시 검색)</span><table><thead>${MYHEAD(false)}</thead><tbody>${myRows(list, r.part, false)}</tbody></table></div>`;
+}
+function renderMy() {
+  const keys = Object.keys(MY);
+  $("mylistbody").innerHTML = keys.length ? `<table><thead>${MYHEAD(true)}</thead><tbody>` +
+    keys.map(k => myRows(MY[k], (MY[k][0] || {}).orig_label || k, true)).join("") + `</tbody></table>`
+    : `<div class="empty">아직 저장한 대체품이 없어요. 대체품 후보 표의 "☆ 저장"을 눌러 보세요.</div>`;
+}
+
 async function loadAlt(i, fresh) {
   const r = DATA.results[i], ref = refOffer(r);
   ALT[i] = "loading"; render();
@@ -420,10 +488,10 @@ function altBlock(r, i, mobile) {
       <div class="line spec">${esc(["전압","전류","온저항","패키지"].map(k => c.spec[k]).filter(Boolean).join(" · "))}</div>
       ${c.diffs.length ? `<div class="line">${c.diffs.map(esc).join(" · ")}</div>` : ""}
       ${c.status ? `<div class="warn">${esc(c.status)}</div>` : ""}
-      <div class="line links">${link(c.url, "사이트에서 보기")}${link(c.datasheet, "PDF")}</div></div>`).join("") + note + `</div>`;
+      <div class="line links">${link(c.url, "사이트에서 보기")}${link(c.datasheet, "PDF")} ${starBtn(r, i, a.candidates.indexOf(c))}</div></div>`).join("") + note + `</div>`;
   return `<div class="alt">${head}<table><thead><tr>
-    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지</th><th>데이터시트</th><th>재고</th><th>단가 (₩)</th><th>원래보다</th><th>합계 (₩)</th><th>사양</th><th>다른 점</th><th>경고</th>
-  </tr></thead><tbody>` + a.candidates.map(c => `<tr>
+    <th>유사도</th><th>브랜드</th><th>부품번호</th><th>사이트</th><th>제품 페이지</th><th>데이터시트</th><th>재고</th><th>단가 (₩)</th><th>원래보다</th><th>합계 (₩)</th><th>사양</th><th>다른 점</th><th>경고</th><th>내 목록</th>
+  </tr></thead><tbody>` + a.candidates.map((c, k) => `<tr>
       <td class="c"><span class="badge g${c.grade_level}">${esc(c.grade)} ${c.score}</span></td>
       <td>${esc(c.mfr)} ${c.china ? '<span class="cn">중국</span>' : ""}</td>
       <td title="${esc(c.desc)}">${esc(c.mpn)}</td><td>${esc(c.site)}</td>
@@ -431,7 +499,7 @@ function altBlock(r, i, mobile) {
       <td class="n">${c.stock ? num(c.stock) : '<span class="err">없음</span>'}</td>
       <td class="n krw">${won(c.unit_krw)}</td><td class="c">${saveTxt(c)}</td><td class="n">${won(c.total_krw)}</td>
       <td class="spec">${esc(["전압","전류","온저항","패키지"].map(k => c.spec[k]).filter(Boolean).join(" · "))}</td>
-      <td class="small">${c.diffs.map(esc).join("<br>")}</td><td class="warn">${esc(c.status)}</td></tr>`).join("") +
+      <td class="small">${c.diffs.map(esc).join("<br>")}</td><td class="warn">${esc(c.status)}</td><td class="c">${starBtn(r, i, k)}</td></tr>`).join("") +
     `</tbody></table>${note}</div>`;
 }
 
@@ -638,6 +706,17 @@ const XL = (() => {
       }
     });
     const sheets = [["요약", sh1], ["전체 비교", sh2], ["수량별 가격", sh3]];
+    // 나만의 대체품 (검색한 부품 것만)
+    const rows5 = [[["나만의 대체품 (직접 확인해 저장한 짝)", S.TITLE]], [],
+      ["원래 부품", "대체품", "브랜드", "중국", "사이트", "전압", "전류", "온저항", "패키지", "저장 당시 단가 (₩)", "점수", "메모", "저장일", "제품 페이지", "데이터시트"].map(h => [h, S.HEAD])];
+    for (const r of results) for (const e of (typeof MY !== "undefined" ? MY[nk(r.part)] : null) || []) {
+      const sp = e.spec || {};
+      rows5.push([[r.part, S.BCELL], [e.alt_mpn, S.CELL], [e.alt_mfr, S.CELL], [e.china ? "중국" : "", e.china ? S.R : S.CELL], [e.site, S.CELL],
+        [sp["전압"] || "", S.CELL], [sp["전류"] || "", S.CELL], [sp["온저항"] || "", S.CELL], [sp["패키지"] || "", S.CELL],
+        [e.unit_krw || "", S.INT], [e.score ?? "", S.INT], [e.note || "", S.CELL], [e.saved_at || "", S.CELL],
+        [link(e.url, "보기"), S.LINK], [link(e.datasheet, "PDF 보기"), S.LINK]]);
+    }
+    if (rows5.length > 3) sheets.push(["나만의 대체품", sheet(rows5, [18, 20, 22, 7, 10, 9, 10, 10, 14, 13, 7, 40, 16, 9, 10], { freeze: 3 })]);
     if (rows4.length > 3) sheets.push(["대체품", sheet(rows4, [18, 9, 16, 7, 22, 7, 22, 10, 9, 10, 9, 11, 13, 10, 11, 9, 10, 10, 12, 34, 22], { freeze: 3 })]);
     const names = `<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'요약'!$A$4:$${col(head1.length)}$${n1}</definedName>` +
       `<definedName name="_xlnm._FilterDatabase" localSheetId="1" hidden="1">'전체 비교'!$A$2:$${col(head2.length)}$${n2}</definedName></definedNames>`;
@@ -669,9 +748,28 @@ $("xls").onclick = downloadExcel;
 $("input").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) search(); });
 $("onlyStock").onchange = $("onlySafe").onchange = render;
 document.addEventListener("click", e => {
-  const b = e.target.closest("button.altbtn"); if (!b) return;
-  loadAlt(+b.dataset.alt, $("fresh").checked);
+  const b = e.target.closest("button.altbtn");
+  if (b) return loadAlt(+b.dataset.alt, $("fresh").checked);
+  const st = e.target.closest("button[data-star]");
+  if (st) { const [i, k] = st.dataset.star.split(":").map(Number); return toggleStar(i, k); }
+  const del = e.target.closest("button[data-mydel]");
+  if (del) { const [o, a] = del.dataset.mydel.split("|"); return myPost("/api/mylist/delete", { orig: o, alt_mpn: a }).then(loadMy).catch(err => { $("status").innerHTML = `<span class="err">지우기 실패: ${esc(err.message)}</span>`; }); }
+  const add = e.target.closest("button[data-addsearch]");
+  if (add) {
+    const line = `${add.dataset.addsearch} ${$("qty").value || 1}`;
+    if (!$("input").value.split(/\n/).some(l => nk(l.split(/[\s,]/)[0]) === nk(add.dataset.addsearch))) $("input").value = ($("input").value.trim() + "\n" + line).trim();
+    $("mymodal").classList.remove("on"); window.scrollTo({ top: 0, behavior: "smooth" }); search();
+  }
 });
+document.addEventListener("change", async e => {
+  const t = e.target.closest("input.mynote"); if (!t) return;
+  const entry = (MY[nk(t.dataset.orig)] || []).find(x => nk(x.alt_mpn) === nk(t.dataset.alt)); if (!entry) return;
+  try {
+    await myPost("/api/mylist", { orig: t.dataset.orig, note: t.value, alt: { mpn: entry.alt_mpn, mfr: entry.alt_mfr, site: entry.site, china: entry.china, spec: entry.spec, unit_krw: entry.unit_krw, score: entry.score, url: entry.url, datasheet: entry.datasheet } });
+    t.style.borderColor = "#8cc79b";
+  } catch (err) { t.style.borderColor = "#c00000"; }
+});
+$("mybtn").onclick = () => { renderMy(); $("mymodal").classList.add("on"); loadMy(); };
 $("cards").addEventListener("click", e => {
   const b = e.target.closest("button.toggle"); if (!b) return;
   const i = +b.dataset.i; OPEN.has(i) ? OPEN.delete(i) : OPEN.add(i); render();

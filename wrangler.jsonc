@@ -10,6 +10,10 @@
     "binding": "ASSETS",
     "run_worker_first": true
   },
+  // 나만의 대체품 목록 저장 공간 (Cloudflare > Workers KV > chipradar-alts)
+  "kv_namespaces": [
+    { "binding": "ALTS", "id": "c86025ae7d634dfd9df34ec144f3fe19" }
+  ],
   "workers_dev": true,
   "observability": { "enabled": true }
 }

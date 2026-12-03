@@ -8,6 +8,8 @@
 //   GET  /api/info     검색 사이트 목록, 환율
 //   POST /api/search   {"items":[{"part":"C3M0065090D","qty":100}, ...]}  (한 번에 최대 BATCH 개)
 //   POST /api/alternatives {"part","mpn","qty","desc","spec"}  -> 비슷한 사양의 대체품 후보 (6단계)
+//   GET  /api/mylist          나만의 대체품 목록 전체
+//   POST /api/mylist          {"orig","alt":{mpn,mfr,site,...},"note"} 저장   POST /api/mylist/delete {"orig","alt_mpn"} 지우기
 //   그 밖의 주소는 public/ 폴더의 화면 파일
 //
 // 무료 요금제 한도: 요청 하나당 바깥 호출 50번 -> 한 번에 5개 부품까지만 받고, 화면이 나눠 보냄
@@ -208,7 +210,8 @@ function parseDigiKeyProducts(products) {
     const desc = (p.Description || {}).ProductDescription || "";
     const catNames = [];
     for (let c = p.Category; c; c = (c.ChildCategories || [])[0]) { if (c.Name) catNames.push(c.Name); if (catNames.length > 4) break; }
-    const cat = catNames.join(" / ");
+    const tech = ((p.Parameters || []).find(x => /^technology$/i.test(String(x.ParameterText || "").trim())) || {}).ValueText || "";
+    const cat = [...catNames, tech].filter(Boolean).join(" / ");
     const lw = p.ManufacturerLeadWeeks;
     const lead = lw && !["0", ""].includes(String(lw)) ? `${lw}주` : "";
     const warn = [];
@@ -252,6 +255,18 @@ async function tmeToken(env, force = false) {
   return TME_AUTH.token;
 }
 
+// TME 속도 제한: 1초에 10번 (가격·재고 /products/data 는 1초에 2번). 요청 사이 간격을 두고, 429 면 잠시 쉬고 다시
+let TME_NEXT = 0, TME_NEXT_DATA = 0;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+async function tmeSlot(isData) {
+  const now = Date.now();
+  let at = Math.max(now, TME_NEXT);
+  if (isData) at = Math.max(at, TME_NEXT_DATA);
+  TME_NEXT = at + 130;
+  if (isData) TME_NEXT_DATA = at + 560;
+  if (at > now) await sleep(at - now);
+}
+
 async function tmeGet(env, path, params) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -261,8 +276,15 @@ async function tmeGet(env, path, params) {
   const call = async (force) => http(`${TME_API}${path}?${qs}`, {
     headers: { Authorization: "Bearer " + await tmeToken(env, force), "Accept-Language": "en", "request-context": "anonymous" },
   });
-  try { return await call(false); }
-  catch (e) { if (e.status !== 401) throw e; return await call(true); }
+  for (let attempt = 0; ; attempt++) {
+    await tmeSlot(path === "/products/data");
+    try { return await call(false); }
+    catch (e) {
+      if (e.status === 401) return await call(true);
+      if (e.status === 429 && attempt < 3) { await sleep(1100 * (attempt + 1)); continue; }
+      throw e;
+    }
+  }
 }
 
 const tmeCountry = (env) => env.TME_COUNTRY || "KR";
@@ -332,7 +354,9 @@ async function searchTME(env, part, krw) {
 // 대체품용: 제품군 낱말로 넓게 찾은 뒤, 설명 글의 전압으로 먼저 거르고 상위 것만 가격·사양 조회
 async function tmeAlternatives(env, fam, orig, krw) {
   const phrases = { sic_mosfet: ["SiC MOSFET", "N-MOSFET SiC", "SiC"], sic_diode: ["SiC Schottky", "Schottky SiC"],
-    gan: ["GaN transistor", "GaN"], igbt: ["IGBT"], gate_driver: ["gate driver", "isolated driver"] }[fam] || [];
+    gan: ["GaN transistor", "GaN"], igbt: ["IGBT"], gate_driver: ["gate driver", "isolated driver"],
+    current_sensor: ["current sensor"], isolated_dcdc: ["Converter: DC/DC", "DC/DC converter"],
+    film_cap: ["Capacitor: polypropylene", "film capacitor"], dram: ["DRAM memory", "DRAM"] }[fam] || [];
   const country = tmeCountry(env);
   let products = [];
   for (const phrase of phrases) {
@@ -455,7 +479,7 @@ function result(part, qty, offers, krw, cny) {
 const CHINA_BRANDS = ["basic semi", "基本半导体", "sanan", "三安", "byd", "比亚迪", "inventchip", "瞻芯", "starpower", "斯达",
   "silan", "士兰", "cr micro", "china resources", "华润", "yangjie", "扬杰", "nce power", "新洁能", "wayon", "维安",
   "jscj", "changjing", "长晶", "slkor", "萨科微", "lonten", "龙腾", "novosense", "纳芯微", "chipanalog", "川土",
-  "innoscience", "英诺赛科", "hestia", "派恩杰", "pn junction", "wolfspeed china", "global power", "泰科天润", "unisic", "揚傑"];
+  "innoscience", "英诺赛科", "smc diode", "sangdest", "hestia", "派恩杰", "pn junction", "wolfspeed china", "global power", "泰科天润", "unisic", "揚傑"];
 const isChina = (mfr) => { const m = String(mfr || "").toLowerCase(); return CHINA_BRANDS.some(b => m.includes(b)); };
 
 function num(text, re) {
@@ -480,15 +504,20 @@ function family(desc, spec) {
   const sic = /\bsic\b|sicfet|silicon carbide|sil carb|sil\. carb|탄화규소/.test(d);
   if (sic && /fet|mosfet/.test(d)) return "sic_mosfet";
   if (sic && /schottky|diode|sbd|rectifier|쇼트키|다이오드/.test(d)) return "sic_diode";
-  if (/gan/.test(d) && /fet|hemt|transistor/.test(d)) return "gan";
+  if (/\bgan|gallium nitride/.test(d) && /fet|hemt|transistor|gan/.test(d)) return "gan";
   if (/igbt/.test(d)) return "igbt";
   if (/gate dr|gate dvr|gt dvr|gate driver|gate drvr|gate drivers|게이트 드라이버/.test(d)) return "gate_driver";
+  if (/current sensor|current transducer|전류 센서/.test(d)) return "current_sensor";
+  if (/(dc[\s/-]?dc|dc\/dc|converter|컨버터)/.test(d) && /isolat|\biso|절연/.test(d)) return "isolated_dcdc";
+  if (/film|polypropylene|\bmkp\b|필름/.test(d) && /cap|커패시터|콘덴서/.test(d)) return "film_cap";
+  if (/\bdram\b|\bddr\d|sdram|lpddr/.test(d)) return "dram";
   if (/mosfet|fet/.test(d)) return "mosfet";
   return "other";
 }
 
 const FAMILY_KO = { sic_mosfet: "SiC MOSFET", sic_diode: "SiC 쇼트키 다이오드", gan: "GaN 트랜지스터", igbt: "IGBT",
-  gate_driver: "게이트 드라이버", mosfet: "MOSFET", other: "기타" };
+  gate_driver: "게이트 드라이버", mosfet: "MOSFET", current_sensor: "전류 센서", isolated_dcdc: "절연형 DC-DC 모듈",
+  film_cap: "필름 커패시터", dram: "DRAM 메모리", other: "기타" };
 
 function queries(fam, spec, desc) {
   const v = volts(spec["전압"]) || volts(desc);
@@ -500,6 +529,10 @@ function queries(fam, spec, desc) {
     case "gan": return { dk: `GANFET ${vplain}`.trim(), mouser: `GaN FET ${vplain}`.trim() };
     case "igbt": return { dk: `IGBT ${vplain}`.trim(), mouser: `IGBT ${vplain}`.trim() };
     case "gate_driver": return { dk: "ISOLATED GATE DRIVER 2CH", mouser: "isolated gate driver dual channel" };
+    case "current_sensor": return { dk: "CURRENT SENSOR HALL EFFECT", mouser: "hall effect current sensor" };
+    case "isolated_dcdc": return { dk: "DC DC CONVERTER ISOLATED", mouser: "isolated DC/DC converter" };
+    case "film_cap": return { dk: `CAP FILM ${vplain}`.trim(), mouser: `film capacitor ${vplain}`.trim() };
+    case "dram": return { dk: "IC DRAM", mouser: "DRAM" };
     default: {
       const words = String(desc || "").split(/\s+/).filter(w => !/\d/.test(w)).slice(0, 4).join(" ");
       return { dk: (words + " " + vplain).trim(), mouser: (words + " " + vs).trim() };
@@ -620,6 +653,44 @@ async function findAlternatives(env, ctx, body) {
            note: (env.TME_TOKEN && env.TME_SECRET ? "Mouser·Digi-Key·TME 에서 찾았어요." : "지금은 Mouser·Digi-Key 에서만 찾아요. TME 키를 넣으면 중국 제품(BASiC 등)이 더 나와요.") + " LCSC 는 키가 오면 붙여요." };
 }
 
+// ---------------------------------------------------------------- 나만의 대체품 목록 (KV "ALTS", 키 하나 "mylist")
+// 모양: { "C3M0065090D": [ {alt_mpn, alt_mfr, site, china, spec, unit_krw, score, url, datasheet, note, saved_at}, ... ], ... }
+const MYKEY = "mylist";
+const normKey = (m) => String(m || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+async function myLoad(env) {
+  if (!env.ALTS) return {};
+  try { return (await env.ALTS.get(MYKEY, "json")) || {}; } catch (e) { return {}; }
+}
+async function mySave(env, data) { await env.ALTS.put(MYKEY, JSON.stringify(data)); }
+
+async function myHandle(env, url, request) {
+  if (!env.ALTS) return json({ error: "저장 공간(KV)이 연결되지 않았어요. wrangler.jsonc 의 kv_namespaces 를 확인하세요." }, 500);
+  const data = await myLoad(env);
+  if (request.method === "GET") return json({ list: data });
+  const body = await request.json().catch(() => ({}));
+  const orig = normKey(body.orig);
+  if (!orig) return json({ error: "원래 부품번호가 없어요." }, 400);
+  if (url.pathname === "/api/mylist/delete") {
+    data[orig] = (data[orig] || []).filter(e => normKey(e.alt_mpn) !== normKey(body.alt_mpn));
+    if (!data[orig].length) delete data[orig];
+    await mySave(env, data);
+    return json({ ok: true, list: data });
+  }
+  const a = body.alt || {};
+  if (!a.mpn) return json({ error: "대체품 부품번호가 없어요." }, 400);
+  const entry = {
+    orig_label: String(body.orig).slice(0, 60), alt_mpn: String(a.mpn).slice(0, 60), alt_mfr: String(a.mfr || "").slice(0, 80),
+    site: a.site || "", china: !!a.china, spec: a.spec || {}, unit_krw: a.unit_krw || null, score: a.score || null,
+    url: a.url || "", datasheet: a.datasheet || "", note: String(body.note || "").slice(0, 300),
+    saved_at: new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " "),
+  };
+  const list = (data[orig] || []).filter(e => normKey(e.alt_mpn) !== normKey(entry.alt_mpn));
+  list.unshift(entry);
+  data[orig] = list.slice(0, 30);
+  await mySave(env, data);
+  return json({ ok: true, list: data });
+}
+
 // ---------------------------------------------------------------- 요청 처리
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" },
@@ -635,6 +706,7 @@ export default {
         for (const [a, b] of [["MOUSER_KEY", null], ["DIGIKEY_CLIENT_ID", "DIGIKEY_CLIENT_SECRET"], ["TME_TOKEN", "TME_SECRET"]]) {
           if (b && !!env[a] !== !!env[b]) missing.push(env[a] ? b : a);  // 둘 중 하나만 있으면 빠진 이름 알려 줌
         }
+        if (!env.ALTS) missing.push("ALTS (KV 저장 공간)");
         return json({ sources: sources(env).map(s => s[0]), missing, krw: r.krw, cny: r.cny, max_items: 50, batch: BATCH, public_url: "", login: false, cloud: true });
       }
       if (url.pathname === "/api/search" && request.method === "POST") {
@@ -645,11 +717,13 @@ export default {
           .filter(i => i.part).slice(0, BATCH);
         if (!items.length) return json({ error: "부품 번호를 넣어 주세요." }, 400);
         const { krw, cny } = await getRates();
+        const my = await myLoad(env);
         const results = await Promise.all(items.map(async ({ part, qty }) => {
           try {
             const { offers, cached, errors } = await offersFor(env, ctx, part, krw, !!data.fresh);
             const r = result(part, qty, offers, krw, cny);
             r.cached = cached;
+            r.mylist = my[normKey(part)] || [];
             if (errors.length) r.error = offers.length ? "" : errors.join(" / ");
             r.site_errors = errors;
             return r;
@@ -665,6 +739,7 @@ export default {
         if (!data.part && !data.desc) return json({ error: "원래 부품 정보가 없어요." }, 400);
         return json(await findAlternatives(env, ctx, data));
       }
+      if (url.pathname === "/api/mylist" || url.pathname === "/api/mylist/delete") return await myHandle(env, url, request);
       if (url.pathname.startsWith("/api/")) return json({ error: "없는 주소" }, 404);
       if (url.pathname === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n");
       return env.ASSETS.fetch(request);
