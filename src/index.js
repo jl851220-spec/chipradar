@@ -463,8 +463,9 @@ const fmtR = (r) => r === null ? "" : r < 1 ? `${Math.round(r * 1000)}mΩ` : `${
 
 function family(desc, spec) {
   const d = String(desc || "").toLowerCase();
-  if (/sic|silicon carbide/.test(d) && /fet|mosfet/.test(d)) return "sic_mosfet";
-  if (/sic|silicon carbide/.test(d) && /schottky|diode|sbd/.test(d)) return "sic_diode";
+  const sic = /\bsic\b|sicfet|silicon carbide|sil carb|sil\. carb/.test(d);
+  if (sic && /fet|mosfet/.test(d)) return "sic_mosfet";
+  if (sic && /schottky|diode|sbd|rectifier/.test(d)) return "sic_diode";
   if (/gan/.test(d) && /fet|hemt|transistor/.test(d)) return "gan";
   if (/igbt/.test(d)) return "igbt";
   if (/gate dr|gate dvr|gate driver|gate drvr|gate drivers/.test(d)) return "gate_driver";
@@ -481,7 +482,7 @@ function queries(fam, spec, desc) {
   const vplain = v ? `${v}V` : "";
   switch (fam) {
     case "sic_mosfet": return { dk: `SICFET N-CH ${vplain}`.trim(), mouser: `SiC MOSFET ${vplain}`.trim() };
-    case "sic_diode": return { dk: `DIODE SIC SCHOTTKY ${vplain}`.trim(), mouser: `SiC Schottky diode ${vplain}`.trim() };
+    case "sic_diode": return { dk: `DIODE SIL CARB ${vplain}`.trim(), mouser: `SiC Schottky diode ${vplain}`.trim() };
     case "gan": return { dk: `GANFET ${vplain}`.trim(), mouser: `GaN FET ${vplain}`.trim() };
     case "igbt": return { dk: `IGBT ${vplain}`.trim(), mouser: `IGBT ${vplain}`.trim() };
     case "gate_driver": return { dk: "ISOLATED GATE DRIVER 2CH", mouser: "isolated gate driver dual channel" };
@@ -492,40 +493,48 @@ function queries(fam, spec, desc) {
   }
 }
 
-// 0~100 점. 원래 부품보다 나쁘면 깎고, 전압이 모자라면 제외
+// 0~100 점. 원래 부품에 있는 사양만 비교 (원래 사양이 없으면 그 항목은 빼고 계산)
+// 후보 쪽 사양을 모르면 그 항목은 40%만 줌. 전압이 모자라면 제외
 function score(orig, cand, fam) {
   const diffs = [];
   let pts = 0, max = 0;
   const ov = volts(orig["전압"]), cv = volts(cand["전압"]);
-  max += 30;
-  if (ov && cv) {
-    if (cv < ov * 0.98) return null;                       // 전압 모자람 -> 대체 불가
-    if (cv <= ov * 1.4) { pts += 30; if (cv > ov * 1.02) diffs.push(`전압 ${cv}V (더 높음)`); }
-    else { pts += 20; diffs.push(`전압 ${cv}V (훨씬 높음, 비쌀 수 있음)`); }
-  } else pts += 10;
-  const needR = fam === "sic_mosfet" || fam === "mosfet" || fam === "gan";
-  if (needR) {
+  if (ov) {
     max += 30;
-    const orr = ohms(orig["온저항"]), cr = ohms(cand["온저항"]);
-    if (orr && cr) {
+    if (cv) {
+      if (cv < ov * 0.98) return null;                     // 전압 모자람 -> 대체 불가
+      if (cv <= ov * 1.4) { pts += 30; if (cv > ov * 1.02) diffs.push(`전압 ${cv}V (더 높음)`); }
+      else { pts += 20; diffs.push(`전압 ${cv}V (훨씬 높음, 비쌀 수 있음)`); }
+    } else { pts += 12; diffs.push("전압 정보 없음"); }
+  }
+  const needR = fam === "sic_mosfet" || fam === "mosfet" || fam === "gan";
+  const orr = ohms(orig["온저항"]), cr = ohms(cand["온저항"]);
+  if (needR && orr) {
+    max += 30;
+    if (cr) {
       if (cr <= orr * 1.1) { pts += 30; if (cr < orr * 0.9) diffs.push(`온저항 ${fmtR(cr)} (더 좋음)`); }
       else if (cr <= orr * 1.3) { pts += 18; diffs.push(`온저항 ${fmtR(cr)} (조금 높음)`); }
       else { pts += 3; diffs.push(`온저항 ${fmtR(cr)} (높음)`); }
-    } else pts += 10;
+    } else { pts += 12; diffs.push("온저항 정보 없음"); }
   }
-  max += 20;
   const oi = amps(orig["전류"]), ci = amps(cand["전류"]);
-  if (oi && ci) {
-    if (ci >= oi * 0.9) { pts += 20; if (ci > oi * 1.1) diffs.push(`전류 ${ci}A (더 큼)`); }
-    else if (ci >= oi * 0.7) { pts += 10; diffs.push(`전류 ${ci}A (조금 작음)`); }
-    else diffs.push(`전류 ${ci}A (작음)`);
-  } else pts += 8;
-  max += 20;
+  if (oi) {
+    max += 20;
+    if (ci) {
+      if (ci >= oi * 0.9) { pts += 20; if (ci > oi * 1.1) diffs.push(`전류 ${ci}A (더 큼)`); }
+      else if (ci >= oi * 0.7) { pts += 10; diffs.push(`전류 ${ci}A (조금 작음)`); }
+      else diffs.push(`전류 ${ci}A (작음)`);
+    } else pts += 8;
+  }
   const op = normPkg(orig["패키지"]), cp = normPkg(cand["패키지"]);
-  if (op && cp) {
-    if (op === cp || op.startsWith(cp) || cp.startsWith(op)) pts += 20;
-    else diffs.push(`패키지 ${cand["패키지"]} (다름)`);
-  } else pts += 8;
+  if (op) {
+    max += 20;
+    if (cp) {
+      if (op === cp || op.startsWith(cp) || cp.startsWith(op)) pts += 20;
+      else diffs.push(`패키지 ${cand["패키지"]} (다름)`);
+    } else { pts += 8; diffs.push("패키지 정보 없음"); }
+  }
+  if (!max) return { score: 50, diffs: ["비교할 사양 정보가 없음"] };
   return { score: Math.round(pts / max * 100), diffs };
 }
 
