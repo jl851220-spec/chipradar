@@ -340,12 +340,20 @@ async function tmeAlternatives(env, fam, orig, krw) {
     products = ((((res || {}).data || {}).products || {}).elements) || [];
     if (products.length) break;
   }
+  // 큰 회사 제품에 밀려 안 나오는 중국 브랜드를 따로 한 번 더 찾음 (TME 가 파는 중국 전력반도체 브랜드)
+  const chinaPhrase = { sic_mosfet: "BASiC MOSFET", sic_diode: "BASiC Schottky", igbt: "BASiC IGBT", gate_driver: "BASiC driver" }[fam];
+  if (chinaPhrase) {
+    const res = await tmeGet(env, "/products/search", { phrase: chinaPhrase, scope: ["products"], limit: 100, country }).catch(() => null);
+    const extra = ((((res || {}).data || {}).products || {}).elements) || [];
+    const seen = new Set(products.map(p => p.symbol));
+    for (const p of extra) if (!seen.has(p.symbol)) products.push(p);
+  }
   const ov = volts(orig["전압"]);
   const pick = products.filter(p => {
     if (family(p.description, {}) !== fam) return false;
     const v = volts(p.description);
     return !ov || !v || (v >= ov * 0.98 && v <= ov * 2.2);
-  }).slice(0, 40);
+  }).sort((x, y) => isChina((y.manufacturer || {}).name) - isChina((x.manufacturer || {}).name)).slice(0, 45);
   return tmeOffers(env, pick, krw);
 }
 
